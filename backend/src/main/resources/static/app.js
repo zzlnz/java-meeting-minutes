@@ -52,7 +52,9 @@
     todoSummary: {},
     meetingFilter: { status: '', keyword: '' },
     meetingFiles: [],
-    fileFilter: { category: '', keyword: '' }
+    fileFilter: { category: '', keyword: '' },
+    deptTree: [],
+    orgUsers: []
   };
 
   const $ = (sel, el = document) => el.querySelector(sel);
@@ -259,7 +261,11 @@
 
   function flattenDepts(nodes, level, out) {
     nodes.forEach((n) => {
-      out.push({ id: n.id, name: n.name, level: level });
+      out.push({
+        id: n.id, name: n.name, level: level,
+        parentId: n.parentId, leaderId: n.leaderId, leaderName: n.leaderName,
+        sortOrder: n.sortOrder
+      });
       flattenDepts(n.children || [], level + 1, out);
     });
     return out;
@@ -272,6 +278,7 @@
 
   async function loadDepts() {
     const tree = await api('/api/dept/tree');
+    state.deptTree = tree || [];
     state.depts = flattenDepts(tree || [], 0, []);
   }
 
@@ -1682,52 +1689,85 @@
     });
   }
 
-  function openUserModal() {
+  function openUserModal(userId = null) {
+    const editing = !!userId;
+    const u = editing ? (state.users.find((x) => Number(x.id) === Number(userId)) || {}) : {};
     const deptOptions = state.depts.map((d) =>
-      `<option value="${d.id}">${'　'.repeat(d.level)}${esc(d.name)}</option>`).join('');
-    modal('新增员工', `
-      <div class="field"><label>姓名</label><input id="uName" placeholder="例如：赵六"></div>
-      <div class="field"><label>账号</label><input id="uAccount" placeholder="例如：zhaoliu"></div>
+      `<option value="${d.id}"${Number(u.deptId) === Number(d.id) ? ' selected' : ''}>${'　'.repeat(d.level)}${esc(d.name)}</option>`).join('');
+    modal(editing ? '编辑员工' : '新增员工', `
+      <div class="field"><label>姓名</label><input id="uName" value="${esc(u.name || '')}" placeholder="例如：赵六"></div>
+      <div class="field"><label>账号</label><input id="uAccount" value="${esc(u.account || '')}" placeholder="例如：zhaoliu"></div>
       <div class="field"><label>所属部门</label><select id="uDept">${deptOptions}</select></div>
       <div class="field"><label>角色</label><select id="uRole">
-        <option value="EMPLOYEE">员工</option><option value="MANAGER">部门经理</option><option value="ADMIN">管理员</option>
+        ${['EMPLOYEE', 'MANAGER', 'ADMIN'].map((r) =>
+          `<option value="${r}"${u.role === r ? ' selected' : ''}>${ROLE[r]}</option>`).join('')}
       </select></div>
-      <div class="field"><label>初始密码</label><input id="uPwd" value="123456"></div>
+      <div class="field"><label>${editing ? '重置密码（留空不修改）' : '初始密码'}</label>
+        <input id="uPwd" value="${editing ? '' : '123456'}"></div>
+      ${editing ? `<div class="field"><label>状态</label><select id="uStatus">
+        <option value="1"${u.status === 1 ? ' selected' : ''}>在职</option>
+        <option value="0"${u.status === 0 ? ' selected' : ''}>离职</option>
+      </select></div>` : ''}
     `, async () => {
       const name = $('#uName').value.trim();
       const account = $('#uAccount').value.trim();
       if (!name || !account) throw new Error('姓名和账号必填');
-      await api('/api/user?operatorId=' + user.id, {
-        method: 'POST',
-        body: {
-          name: name, account: account,
-          deptId: $('#uDept').value ? Number($('#uDept').value) : null,
-          role: $('#uRole').value, password: $('#uPwd').value || '123456'
-        }
-      });
-      toast('员工已创建');
+      const body = {
+        name: name,
+        account: account,
+        deptId: $('#uDept').value ? Number($('#uDept').value) : null,
+        role: $('#uRole').value,
+        status: editing ? Number($('#uStatus').value) : 1
+      };
+      const pwd = $('#uPwd').value.trim();
+      if (pwd) body.password = pwd;
+      if (editing) {
+        await api('/api/user/' + userId + '?operatorId=' + user.id, { method: 'PUT', body: body });
+        toast('员工信息已更新');
+      } else {
+        body.password = pwd || '123456';
+        await api('/api/user?operatorId=' + user.id, { method: 'POST', body: body });
+        toast('员工已创建');
+      }
       await loadUsers();
-      renderOrg();
-    }, '创建');
+      await renderOrg();
+    }, editing ? '保存' : '创建');
   }
 
-  function openDeptModal() {
-    const options = ['<option value="0">无（作为根部门）</option>'].concat(state.depts.map((d) =>
-      `<option value="${d.id}">${'　'.repeat(d.level)}${esc(d.name)}</option>`)).join('');
-    modal('新增部门', `
-      <div class="field"><label>部门名称</label><input id="deptName" placeholder="例如：测试组"></div>
+  function openDeptModal(deptId = null) {
+    const editing = !!deptId;
+    const d = editing ? (state.depts.find((x) => Number(x.id) === Number(deptId)) || {}) : {};
+    const parentId = d.parentId == null ? 0 : d.parentId;
+    const options = [`<option value="0"${Number(parentId) === 0 ? ' selected' : ''}>无（作为根部门）</option>`]
+      .concat(state.depts
+        .filter((x) => !editing || Number(x.id) !== Number(deptId))
+        .map((x) => `<option value="${x.id}"${Number(parentId) === Number(x.id) ? ' selected' : ''}>${'　'.repeat(x.level)}${esc(x.name)}</option>`))
+      .join('');
+    modal(editing ? '编辑部门' : '新增部门', `
+      <div class="field"><label>部门名称</label><input id="deptName" value="${esc(d.name || '')}" placeholder="例如：测试组"></div>
       <div class="field"><label>上级部门</label><select id="deptParent">${options}</select></div>
+      <div class="field"><label>部门负责人（可选）</label><select id="deptLeader">${userOptions(d.leaderId)}</select></div>
+      ${editing ? `<div class="field"><label>排序</label><input id="deptSort" type="number" value="${d.sortOrder == null ? 0 : d.sortOrder}"></div>` : ''}
     `, async () => {
       const name = $('#deptName').value.trim();
       if (!name) throw new Error('请填写部门名称');
-      await api('/api/dept?operatorId=' + user.id, {
-        method: 'POST',
-        body: { name: name, parentId: Number($('#deptParent').value || 0) }
-      });
-      toast('部门已创建');
+      const leaderValue = $('#deptLeader').value;
+      const body = {
+        name: name,
+        parentId: Number($('#deptParent').value || 0),
+        leaderId: leaderValue ? Number(leaderValue) : (editing ? 0 : null)
+      };
+      if (editing) {
+        body.sortOrder = Number($('#deptSort').value || 0);
+        await api('/api/dept/' + deptId + '?operatorId=' + user.id, { method: 'PUT', body: body });
+        toast('部门已更新');
+      } else {
+        await api('/api/dept?operatorId=' + user.id, { method: 'POST', body: body });
+        toast('部门已创建');
+      }
       await loadDepts();
-      renderOrg();
-    }, '创建');
+      await renderOrg();
+    }, editing ? '保存' : '创建');
   }
 
   /* ================= 待办中心 ================= */
@@ -1810,6 +1850,7 @@
     $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === 'org'));
     const tree = await api('/api/dept/tree');
     const data = await api('/api/user/page?page=1&size=200' + (state.filterDept ? '&deptId=' + state.filterDept : ''));
+    state.orgUsers = data.records || [];
 
     const rows = (data.records || []).map((u) => `
       <tr>
@@ -1817,6 +1858,7 @@
         <td>${esc(u.deptName || '—')}</td>
         <td>${ROLE[u.role] || esc(u.role)}</td>
         <td>${u.status === 1 ? '<span class="pill green">在职</span>' : '<span class="pill gray">离职</span>'}</td>
+        <td><button class="btn sm ghost" data-act="edit-user" data-id="${u.id}">编辑</button></td>
       </tr>`).join('');
 
     $('#view').innerHTML = `
@@ -1834,7 +1876,7 @@
         </div>
         <div class="card table-card">
           <div class="card-head" style="padding:12px 14px 0"><h3>员工 ${state.filterDept ? '（已按部门筛选）' : ''}</h3></div>
-          ${rows ? `<table><thead><tr><th>员工</th><th>部门</th><th>角色</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table>`
+          ${rows ? `<table><thead><tr><th>员工</th><th>部门</th><th>角色</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`
             : '<div class="empty">该部门暂无员工</div>'}
         </div>
       </div>`;
@@ -1842,7 +1884,13 @@
 
   function deptNodes(nodes) {
     return (nodes || []).map((n) => `
-      <li class="${state.filterDept === n.id ? 'active' : ''}" data-act="filter-dept" data-dept="${n.id}">${esc(n.name)}</li>
+      <li class="${state.filterDept === n.id ? 'active' : ''}" data-act="filter-dept" data-dept="${n.id}">
+        <span class="dept-name">${esc(n.name)}${n.leaderName ? `<em>${esc(n.leaderName)}</em>` : ''}</span>
+        <span class="dept-ops">
+          <button class="btn sm ghost" data-act="edit-dept" data-id="${n.id}">编辑</button>
+          <button class="btn sm danger" data-act="delete-dept" data-id="${n.id}">删除</button>
+        </span>
+      </li>
       ${(n.children && n.children.length) ? '<div class="children">' + deptNodes(n.children) + '</div>' : ''}
     `).join('');
   }
@@ -2038,9 +2086,25 @@
         case 'add-user':
           openUserModal();
           break;
+        case 'edit-user':
+          openUserModal(id);
+          break;
         case 'add-dept':
           openDeptModal();
           break;
+        case 'edit-dept':
+          openDeptModal(id);
+          break;
+        case 'delete-dept': {
+          const dept = state.depts.find((d) => Number(d.id) === Number(id));
+          confirmDanger('删除部门', `确认删除「${dept ? dept.name : id}」？部门下还有子部门或员工时会被拒绝。`, async () => {
+            await api('/api/dept/' + id + '?operatorId=' + user.id, { method: 'DELETE' });
+            toast('部门已删除');
+            await loadDepts();
+            await renderOrg();
+          }, '确认删除');
+          break;
+        }
         case 'filter-dept':
           state.filterDept = Number(el.dataset.dept) || null;
           await renderOrg();

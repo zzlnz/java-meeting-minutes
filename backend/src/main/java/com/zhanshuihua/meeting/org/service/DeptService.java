@@ -105,12 +105,22 @@ public class DeptService {
             checkParentCycle(id, form.getParentId());
             d.setParentId(form.getParentId());
         }
-        checkLeader(form.getLeaderId());
+        if (form.getLeaderId() != null && form.getLeaderId() != 0L) {
+            checkLeader(form.getLeaderId());
+        }
         if (StringUtils.hasText(form.getName())) {
             d.setName(form.getName().trim());
         }
         if (form.getLeaderId() != null) {
-            d.setLeaderId(form.getLeaderId());
+            if (form.getLeaderId() == 0L) {
+                // MyBatis-Plus updateById 默认忽略 null，清空负责人需显式 set
+                d.setLeaderId(null);
+                deptMapper.update(null, Wrappers.<SysDept>lambdaUpdate()
+                        .eq(SysDept::getId, id)
+                        .set(SysDept::getLeaderId, null));
+            } else {
+                d.setLeaderId(form.getLeaderId());
+            }
         }
         if (form.getSortOrder() != null) {
             d.setSortOrder(form.getSortOrder());

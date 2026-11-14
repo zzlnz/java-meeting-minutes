@@ -421,6 +421,8 @@ erDiagram
 | `POST` | `/api/file/{id}/parse?operatorId=` | 以该文件为输入创建 AI 任务，回写 `meeting.audio_path/transcript` |
 
 权限：ADMIN、会议组织者或上传人。启动时 `MeetingFileSchemaInitializer` 执行幂等建表，失败只告警。
+解析任务由 `AiTaskService.trigger` 在当前事务提交后触发，避免异步线程读不到 `ai_task` 记录。
+前端组织架构支持员工编辑（部门/角色/状态/重置密码）、部门编辑（名称/上级/负责人/排序）与删除确认。
 
 ## 7. 关键业务流程
 

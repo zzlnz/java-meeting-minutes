@@ -11,6 +11,8 @@ import com.zhanshuihua.meeting.meeting.entity.Meeting;
 import com.zhanshuihua.meeting.meeting.service.MeetingService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
@@ -53,8 +55,24 @@ public class AiTaskService {
         t.setModel("qwen3.5:9b");
         taskMapper.insert(t);
 
-        runner.run(t.getId());
+        trigger(t.getId());
         return toVO(t);
+    }
+
+    /**
+     * 异步执行必须等当前事务提交后再触发，否则工作线程读不到刚插入的任务。
+     */
+    private void trigger(Long taskId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    runner.run(taskId);
+                }
+            });
+        } else {
+            runner.run(taskId);
+        }
     }
 
     public AiTaskVO get(String taskNo) {
@@ -87,7 +105,7 @@ public class AiTaskService {
                 .eq(MeetingFile::getTaskNo, t.getTaskNo())
                 .set(MeetingFile::getParseStatus, "PARSING")
                 .set(MeetingFile::getErrorMsg, null));
-        runner.run(t.getId());
+        trigger(t.getId());
         return toVO(t);
     }
 

@@ -152,6 +152,9 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | T-42 | 组织权限 | 无操作人/普通员工维护部门与员工 | 401/403 | `POST /api/dept` 无 `operatorId` → 401；`operatorId=4` → 403；`POST /api/user?operatorId=4` → 403 | 通过（当前运行） | `DeptService`、`UserService` |
 | T-43 | 建表自检 | 启动后查 `/api/health` 与文件列表 | 表存在，接口可用 | `/api/health` 返回 `db=12`；`GET /api/file/page?meetingId=1` 返回 `code=0`、`total=0` | 通过（当前运行） | `MeetingFileSchemaInitializer` |
 | T-44 | 文件管理页面 | 打开会议 17 详情、待办中心 | 文件卡片、筛选、空状态、无控制台错误 | 浏览器实测：文件卡片含上传/删除按钮、三类筛选与空状态；待办中心正常；console 无报错 | 通过（页面回归） | `renderFilesCard` |
+| T-45 | 组织编辑与删除 | 创建临时部门→改名称/排序并清空负责人→普通员工改→删除 | 负责人可清空；非 ADMIN 403；删除成功 | 2026-11-14 20:24 实测：部门 11 更新后 `leader=None`、`sort=9`；`operatorId=4` 更新 → 403；删除成功 | 通过（当前运行） | `DeptService.update/delete` |
+| T-46 | 全链路（真实解析） | 临时会议 21 上传 txt → 解析 → 派发 → 通知 | 纪要/议题/决策结构化；待办自动分配；派发后收到站内信 | 2026-11-14 20:23 实测：任务 `SUCCESS`（12.7s）；纪要 `AI/DRAFT`，摘要含结论，议题/决策各 1 条；AI 待办自动分配陈志强；派发王五后 `TODO_ASSIGNED bizId=33`；页面显示文件「已解析」、AI 摘要、待办负责人王五 | 通过（当前运行） | `FileService.parse` → `AiTaskRunner` → `TodoService.dispatch` → `NotifyService` |
+| T-47 | 异步任务事务触发 | 解析接口在事务内创建任务 | 事务提交后任务开始执行 | 修复前任务一直 `QUEUED`、`startedAt=null`；改为 `afterCommit` 触发后 3 秒进入 `EXTRACTING`，12.7 秒 `SUCCESS` | 通过（当前运行） | `AiTaskService.trigger` |
 
 ## 5. 历史 AI 评测（不是本次回归）
 

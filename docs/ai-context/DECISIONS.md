@@ -198,6 +198,13 @@
 - 部署：`MeetingFileSchemaInitializer` 在启动后执行 `classpath:db/meeting_file.sql`（IF NOT EXISTS），失败只告警，不阻塞启动；同时保留 `db/migration_meeting_file.sql` 供手动执行。
 - 限制：标签检索用 `LIKE`，会议文件数量不大时可接受；不做全文检索。
 
+### D-025 异步解析任务在事务提交后触发
+
+- 背景：`FileService.parse` 标注 `@Transactional`，`ai_task` 插入在同一事务中；若此时直接调用 `@Async runner.run`，工作线程会先于事务提交执行，`selectById` 读不到任务而直接返回，任务永久停在 `QUEUED`。
+- 决策：`AiTaskService.trigger` 在存在事务同步时注册 `afterCommit` 回调再调用 `runner.run`；无事务时直接调用。
+- 影响：文件解析、任务重试、直接创建任务三条路径统一；E2E 实测任务 12.7 秒完成。
+- 不要做：不要在事务方法内直接调用 `@Async` 方法并依赖它立即读到未提交数据。
+
 ## 3. 已知限制（不属于“决策”，但不能忘）
 
 | 限制 | 事实 | 影响 |

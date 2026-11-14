@@ -342,10 +342,13 @@ td .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
 
 /* ---------- 组织 ---------- */
 .dept-tree { list-style: none; padding-left: 0; margin: 0; }
-.dept-tree li { padding: 8px 10px; border-radius: 8px; cursor: pointer; color: #344054; }
+.dept-tree li { padding: 8px 10px; border-radius: 8px; cursor: pointer; color: #344054; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .dept-tree li:hover { background: #f5f8ff; }
 .dept-tree li.active { background: #eaf1ff; color: #1d4ed8; font-weight: 600; }
 .dept-tree .children { margin-left: 16px; border-left: 1px dashed #e2e8f4; padding-left: 6px; }
+.dept-name em { color: var(--muted); font-style: normal; font-size: 11px; margin-left: 6px; font-weight: 400; }
+.dept-ops { display: none; gap: 4px; flex-shrink: 0; }
+.dept-tree li:hover .dept-ops { display: inline-flex; }
 
 /* ---------- 消息 ---------- */
 .notice { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px; background: #fff; }
