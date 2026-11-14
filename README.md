@@ -121,8 +121,9 @@ javaee期末大作业/
 │   │   ├── ai/               AI 任务、流水线、LLM/ASR 适配器
 │   │   └── auth/             轻量登录
 │   └── src/main/resources/static/   前端页面（index/app/demo）
-├── db/schema.sql             11 张表
+├── db/schema.sql             12 张表
 ├── db/seed.sql               6 部门 + 6 员工
+├── db/demo_dataset.sql       清空业务表并写入 5 场演示会议
 ├── docs/                     架构、评测、答辩稿
 ├── start.sh                  一键启动
 └── 会议录音.mp3              演示录音
@@ -247,20 +248,25 @@ java -jar target/meeting-ai-0.0.1-SNAPSHOT.jar
 
 数据库里已经留好一套答辩数据：
 
-| 会议 | 来源 | 状态 | 内容 |
-|---|---|---|---|
-| 登录模块评审会 | 真实录音 + AI / 手动 | PUBLISHED | 纪要 v1（AI）、v2（手动）均已发布；4 条 AI 待办：2 条 `DRAFT`（张三/王五）、1 条 `PENDING`（李四）、1 条 `DOING`（张三） |
-| 前端周会 | 手工纪要 | PUBLISHED | 纪要 v1 已发布；1 条手工待办 `PENDING`（张三） |
+| 会议 | 状态 | 演示点 |
+|---|---|---|
+| 登录模块评审会 | PUBLISHED | 已发布纪要；4 条待办覆盖 已接单 / 已完成 / 待接收 / 已逾期 |
+| 前端联调周会 | MINUTES_PENDING | AI 纪要草稿 + 3 条 AI 待办草稿（含 1 条待指派） |
+| 产品需求评审 | ONGOING | 进行中、无纪要，演示「结束会议」 |
+| 季度复盘会 | DRAFT | 草稿，演示「开始会议」 |
+| 信息安全培训 | CANCELLED | 已取消，演示删除会议 |
 
-登录 `chen` 默认进入「待确认」页签，看到 2 条 AI 草稿；`zhangsan` 默认进入「待我接收」，看到 1 条手工待办和 1 条处理中的 AI 待办；`lisi` 有 1 条待接收；`wangwu` 的 AI 草稿在等组织者确认。
+登录 `chen` 会在工作台看到「我发起的待确认」和会议下一步；`zhangsan` 在「待我处理」看到已接单与 AI 草稿；`wangwu` 看到待接收；`liuyang` 看到 1 条逾期。
 
 答辩前需要重来时：
 
 ```bash
+# 完整重建：清空业务表（保留部门与员工）+ 写入 5 场演示会议
+mysql -umeeting -p meeting_ai < db/demo_dataset.sql
+
+# 只清空业务数据，不重建
 mysql -umeeting -p meeting_ai < db/reset_demo.sql
 ```
-
-只清业务数据，部门和员工保留。若要按新流程重建演示数据，可先用真实录音跑一遍 AI 生成，再留 2 条草稿展示确认闸门，其余确认派发。
 
 ## 9. 已知限制
 
