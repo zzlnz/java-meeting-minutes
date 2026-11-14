@@ -1,0 +1,131 @@
+package com.zhanshuihua.meeting.todo.service;
+
+import com.zhanshuihua.meeting.common.AuditService;
+import com.zhanshuihua.meeting.common.BizException;
+import com.zhanshuihua.meeting.meeting.mapper.MeetingMapper;
+import com.zhanshuihua.meeting.notify.service.NotifyService;
+import com.zhanshuihua.meeting.org.entity.SysUser;
+import com.zhanshuihua.meeting.org.mapper.SysUserMapper;
+import com.zhanshuihua.meeting.todo.entity.TodoItem;
+import com.zhanshuihua.meeting.todo.mapper.TodoItemMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@DisplayName("TodoService 状态机")
+class TodoServiceTest {
+
+    private TodoItemMapper todoMapper;
+    private SysUserMapper userMapper;
+    private TodoService service;
+
+    @BeforeEach
+    void setUp() {
+        todoMapper = mock(TodoItemMapper.class);
+        userMapper = mock(SysUserMapper.class);
+        service = new TodoService(todoMapper, mock(MeetingMapper.class), userMapper,
+                mock(NotifyService.class), mock(AuditService.class));
+    }
+
+    @Test
+    @DisplayName("负责人可以接单")
+    void assigneeCanAccept() {
+        TodoItem t = todo("PENDING", "DISPATCHED", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(t);
+        when(userMapper.selectById(2L)).thenReturn(user(2L, "EMPLOYEE"));
+
+        service.changeStatus(1L, "ACCEPTED", 2L);
+
+        assertEquals("ACCEPTED", t.getStatus());
+        verify(todoMapper).updateById(t);
+    }
+
+    @Test
+    @DisplayName("非负责人不能接单")
+    void nonAssigneeCannotAccept() {
+        TodoItem t = todo("PENDING", "DISPATCHED", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(t);
+        when(userMapper.selectById(3L)).thenReturn(user(3L, "EMPLOYEE"));
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.changeStatus(1L, "ACCEPTED", 3L));
+
+        assertEquals(403, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("完成任务写入完成时间")
+    void completingWritesDoneAt() {
+        TodoItem t = todo("DOING", "DISPATCHED", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(t);
+        when(userMapper.selectById(2L)).thenReturn(user(2L, "EMPLOYEE"));
+
+        service.changeStatus(1L, "DONE", 2L);
+
+        assertEquals("DONE", t.getStatus());
+        assertNotNull(t.getDoneAt());
+    }
+
+    @Test
+    @DisplayName("非法流转被拒绝")
+    void illegalTransitionRejected() {
+        TodoItem t = todo("PENDING", "DISPATCHED", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(t);
+        when(userMapper.selectById(2L)).thenReturn(user(2L, "EMPLOYEE"));
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.changeStatus(1L, "DONE", 2L));
+
+        assertEquals(400, ex.getCode());
+        assertTrue(ex.getMessage().contains("状态不允许"));
+    }
+
+    @Test
+    @DisplayName("待确认草稿不能直接改执行状态")
+    void draftCannotChangeExecutionStatus() {
+        TodoItem t = todo("PENDING", "DRAFT", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(t);
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.changeStatus(1L, "ACCEPTED", 2L));
+
+        assertEquals(409, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("创建人可以取消待办")
+    void creatorCanCancel() {
+        TodoItem t = todo("PENDING", "DISPATCHED", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(t);
+        when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
+
+        service.changeStatus(1L, "CANCELLED", 1L);
+
+        assertEquals("CANCELLED", t.getStatus());
+    }
+
+    private TodoItem todo(String status, String dispatchStatus, Long assigneeId, Long creatorId) {
+        TodoItem t = new TodoItem();
+        t.setId(1L);
+        t.setStatus(status);
+        t.setDispatchStatus(dispatchStatus);
+        t.setAssigneeId(assigneeId);
+        t.setCreatorId(creatorId);
+        return t;
+    }
+
+    private SysUser user(Long id, String role) {
+        SysUser u = new SysUser();
+        u.setId(id);
+        u.setRole(role);
+        return u;
+    }
+}

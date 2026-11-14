@@ -1,0 +1,81 @@
+package com.zhanshuihua.meeting.ai.pipeline;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.time.LocalDateTime;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+@DisplayName("DateResolver 日期换算")
+class DateResolverTest {
+
+    /** 2026-11-14 是周六，便于验证“本周已过顺延到下周” */
+    private static final LocalDateTime BASE = LocalDateTime.of(2026, 11, 14, 12, 0);
+
+    private final DateResolver resolver = new DateResolver();
+
+    @Test
+    @DisplayName("明天换算为次日 18 点")
+    void resolveTomorrow() {
+        assertEquals(LocalDateTime.of(2026, 11, 15, 18, 0), resolver.resolve("明天", BASE));
+    }
+
+    @Test
+    @DisplayName("N 天后按天数顺延")
+    void resolveDaysAfter() {
+        assertEquals(LocalDateTime.of(2026, 11, 17, 18, 0), resolver.resolve("3天后", BASE));
+    }
+
+    @Test
+    @DisplayName("中文数字的天数也能解析")
+    void resolveChineseDaysWithin() {
+        assertEquals(LocalDateTime.of(2026, 11, 17, 18, 0), resolver.resolve("三天内", BASE));
+    }
+
+    @Test
+    @DisplayName("下周一按下一周周一计算")
+    void resolveNextWeekMonday() {
+        assertEquals(LocalDateTime.of(2026, 11, 16, 18, 0), resolver.resolve("下周一", BASE));
+    }
+
+    @Test
+    @DisplayName("本周已过去的工作日顺延到下周")
+    void resolveThisWeekPastDayRollsToNextWeek() {
+        assertEquals(LocalDateTime.of(2026, 11, 18, 18, 0), resolver.resolve("本周三", BASE));
+    }
+
+    @Test
+    @DisplayName("下个月按目标月份计算")
+    void resolveNextMonthDay() {
+        assertEquals(LocalDateTime.of(2026, 12, 15, 18, 0), resolver.resolve("下个月15号", BASE));
+    }
+
+    @Test
+    @DisplayName("绝对月日已过时顺延到下一年")
+    void resolveAbsoluteDateRollsToNextYear() {
+        assertEquals(LocalDateTime.of(2027, 1, 5, 18, 0), resolver.resolve("1月5号", BASE));
+    }
+
+    @Test
+    @DisplayName("月底取当月最后一天")
+    void resolveMonthEnd() {
+        assertEquals(LocalDateTime.of(2026, 11, 30, 18, 0), resolver.resolve("月底", BASE));
+    }
+
+    @Test
+    @DisplayName("裸日期已过时顺延到下个月")
+    void resolveBareDayRollsToNextMonth() {
+        assertEquals(LocalDateTime.of(2026, 12, 15, 18, 0),
+                resolver.resolve("15号", LocalDateTime.of(2026, 11, 20, 12, 0)));
+    }
+
+    @Test
+    @DisplayName("空输入或无法识别返回 null")
+    void resolveBlankOrUnknownReturnsNull() {
+        assertNull(resolver.resolve(null, BASE));
+        assertNull(resolver.resolve("  ", BASE));
+        assertNull(resolver.resolve("尽快", BASE));
+    }
+}
