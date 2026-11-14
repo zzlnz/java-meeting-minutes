@@ -3,6 +3,8 @@ package com.zhanshuihua.meeting.file.controller;
 import com.zhanshuihua.meeting.ai.dto.AiTaskVO;
 import com.zhanshuihua.meeting.common.PageResult;
 import com.zhanshuihua.meeting.common.Result;
+import com.zhanshuihua.meeting.file.dto.BatchParseForm;
+import com.zhanshuihua.meeting.file.dto.BatchPrecheckVO;
 import com.zhanshuihua.meeting.file.dto.FileForm;
 import com.zhanshuihua.meeting.file.dto.FileVO;
 import com.zhanshuihua.meeting.file.service.FileService;
@@ -58,6 +60,24 @@ public class FileController {
                                               @RequestParam(required = false, defaultValue = "1") Long uploadedBy) {
         List<Long> ids = fileService.upload(meetingId, files, uploadedBy);
         return Result.ok(Map.of("count", ids.size(), "ids", ids));
+    }
+
+    /** 批量生成前的预检：文件数、大小、时长、预计耗时和不可用原因 */
+    @GetMapping("/batch-precheck")
+    public Result<BatchPrecheckVO> batchPrecheck(
+            @RequestParam Long meetingId,
+            @RequestParam(required = false) List<Long> fileIds,
+            @RequestParam(required = false, defaultValue = "1") Long operatorId) {
+        return Result.ok(fileService.batchPrecheck(meetingId, fileIds, operatorId));
+    }
+
+    /** 创建批量生成任务：多个文件依次解析，最终归并成一份统一纪要草稿 */
+    @PostMapping("/batch-parse")
+    public Result<AiTaskVO> batchParse(
+            @RequestParam Long meetingId,
+            @RequestBody BatchParseForm form,
+            @RequestParam(required = false, defaultValue = "1") Long operatorId) {
+        return Result.ok(fileService.batchParse(meetingId, form.getFileIds(), operatorId));
     }
 
     @PutMapping("/{id}")

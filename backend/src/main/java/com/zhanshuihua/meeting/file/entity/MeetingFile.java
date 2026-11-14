@@ -26,10 +26,14 @@ public class MeetingFile {
     private String category;
     /** 逗号分隔，最多 5 个 */
     private String tags;
-    /** UPLOADED / PARSING / SUCCESS / FAILED */
+    /** UPLOADED / QUEUED / TRANSCRIBING / EXTRACTING / SUCCESS / FAILED */
     private String parseStatus;
     private String taskNo;
     private String errorMsg;
+    /** 该文件的转写/正文，预览和批量生成使用，避免多文件互相覆盖 */
+    private String content;
+    /** ASR / MANUAL */
+    private String contentSource;
     private Long uploadedBy;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

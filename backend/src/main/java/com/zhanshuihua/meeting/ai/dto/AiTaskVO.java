@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 public class AiTaskVO {
@@ -16,6 +17,11 @@ public class AiTaskVO {
     private Integer progress;
     private String errorMsg;
     private Long costMs;
+    private Integer batchTotal;
+    private Integer batchSucceeded;
+    private Integer batchFailed;
+    private String currentFile;
+    private List<BatchItemVO> items;
 
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
     private LocalDateTime startedAt;

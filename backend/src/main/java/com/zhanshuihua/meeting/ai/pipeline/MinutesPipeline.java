@@ -14,8 +14,10 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -87,6 +89,46 @@ public class MinutesPipeline {
         }
     }
 
+    /**
+     * 跨文件归并：把每个文件的抽取结果合成一份统一纪要。
+     * 失败时退化为本地合并，保证任务不会因为归并调用失败而整体失败。
+     */
+    public AiMinutesJson mergeFiles(Long taskId, Meeting meeting, List<FileExtract> files) {
+        if (files.isEmpty()) {
+            return new AiMinutesJson();
+        }
+        if (files.size() == 1) {
+            AiMinutesJson only = files.get(0).getResult();
+            sanitize(only);
+            return only;
+        }
+        try {
+            List<Map<String, Object>> payload = new ArrayList<>();
+            for (FileExtract file : files) {
+                payload.add(Map.of(
+                        "fileId", file.getFileId(),
+                        "fileName", file.getFileName(),
+                        "category", file.getCategory(),
+                        "result", file.getResult()));
+            }
+            String partsJson = mapper.writeValueAsString(payload);
+            String userPrompt = PromptTemplates.mergeFilesUser(meeting.getTitle(), partsJson);
+            LlmClient.LlmResponse response = llmClient.chat(PromptTemplates.mergeFilesSystem(), userPrompt);
+            traceService.call(taskId, "MERGE_FILES", userPrompt, response);
+            AiMinutesJson merged = mapper.readValue(response.getContent(), AiMinutesJson.class);
+            sanitize(merged);
+            traceService.artifact(taskId, "MERGE_FILES", merged);
+            return merged;
+        } catch (Exception e) {
+            log.warn("跨文件归并调用失败，退化为本地合并：{}", e.getMessage());
+            List<AiMinutesJson> parts = files.stream().map(FileExtract::getResult).toList();
+            AiMinutesJson merged = mergeLocal(parts);
+            merged.setConflicts(collectConflicts(parts));
+            traceService.artifact(taskId, "MERGE_FILES_FALLBACK", merged);
+            return merged;
+        }
+    }
+
     public NormalizedMinutes normalize(AiMinutesJson merged, Meeting meeting,
                                        List<UserRef> whitelist, String transcript) {
         NormalizedMinutes out = new NormalizedMinutes();
@@ -107,6 +149,7 @@ public class MinutesPipeline {
 
         out.setTopics(dedupeTopics(merged.getTopics()));
         out.setDecisions(dedupeDecisions(merged.getDecisions()));
+        out.setConflicts(merged.getConflicts() == null ? new ArrayList<>() : merged.getConflicts());
 
         List<TodoDraft> todos = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -160,6 +203,7 @@ public class MinutesPipeline {
         List<AiMinutesJson.Topic> topics = new ArrayList<>();
         List<AiMinutesJson.Decision> decisions = new ArrayList<>();
         List<AiMinutesJson.TodoCandidate> todos = new ArrayList<>();
+        List<AiMinutesJson.Conflict> conflicts = new ArrayList<>();
         for (AiMinutesJson part : parts) {
             if (part.getSummary() != null && !part.getSummary().isBlank()) {
                 summary.append(part.getSummary()).append(" ");
@@ -167,45 +211,176 @@ public class MinutesPipeline {
             topics.addAll(part.getTopics());
             decisions.addAll(part.getDecisions());
             todos.addAll(part.getTodos());
+            if (part.getConflicts() != null) {
+                conflicts.addAll(part.getConflicts());
+            }
         }
         String s = summary.toString().trim();
         merged.setSummary(s.length() > MAX_SUMMARY_LENGTH ? s.substring(0, MAX_SUMMARY_LENGTH) : s);
         merged.setTopics(dedupeTopics(topics));
         merged.setDecisions(dedupeDecisions(decisions));
         merged.setTodos(todos);
+        merged.setConflicts(dedupeConflicts(conflicts));
         return merged;
     }
 
-    private List<AiMinutesJson.Topic> dedupeTopics(List<AiMinutesJson.Topic> topics) {
+    private List<AiMinutesJson.Conflict> collectConflicts(List<AiMinutesJson> parts) {
+        List<AiMinutesJson.Conflict> conflicts = new ArrayList<>();
+        for (AiMinutesJson part : parts) {
+            if (part.getConflicts() != null) {
+                conflicts.addAll(part.getConflicts());
+            }
+        }
+        return dedupeConflicts(conflicts);
+    }
+
+    private List<AiMinutesJson.Conflict> dedupeConflicts(List<AiMinutesJson.Conflict> conflicts) {
         Set<String> keys = new LinkedHashSet<>();
-        List<AiMinutesJson.Topic> result = new ArrayList<>();
+        List<AiMinutesJson.Conflict> result = new ArrayList<>();
+        for (AiMinutesJson.Conflict conflict : conflicts) {
+            if (conflict == null) {
+                continue;
+            }
+            String key = String.valueOf(conflict.getTopic()) + "|"
+                    + String.valueOf(conflict.getStatementA()) + "|"
+                    + String.valueOf(conflict.getStatementB());
+            if (keys.add(key)) {
+                result.add(conflict);
+            }
+        }
+        return result;
+    }
+
+    private List<AiMinutesJson.Topic> dedupeTopics(List<AiMinutesJson.Topic> topics) {
+        Map<String, AiMinutesJson.Topic> map = new LinkedHashMap<>();
         for (AiMinutesJson.Topic topic : topics) {
             if (topic == null || topic.getTitle() == null) {
                 continue;
             }
             String key = topic.getTitle().trim();
-            if (key.isEmpty() || !keys.add(key)) {
+            if (key.isEmpty()) {
                 continue;
             }
-            result.add(topic);
+            AiMinutesJson.Topic existing = map.get(key);
+            if (existing == null) {
+                topic.setSourceFiles(mergeSourceList(topic.getSourceFiles()));
+                map.put(key, topic);
+            } else {
+                existing.setSourceFiles(mergeSourceList(existing.getSourceFiles(), topic.getSourceFiles()));
+                if (!hasText(existing.getConclusion()) && hasText(topic.getConclusion())) {
+                    existing.setConclusion(topic.getConclusion());
+                }
+            }
         }
-        return result;
+        return new ArrayList<>(map.values());
     }
 
     private List<AiMinutesJson.Decision> dedupeDecisions(List<AiMinutesJson.Decision> decisions) {
-        Set<String> keys = new LinkedHashSet<>();
         List<AiMinutesJson.Decision> result = new ArrayList<>();
+        List<String> keys = new ArrayList<>();
         for (AiMinutesJson.Decision decision : decisions) {
             if (decision == null || decision.getContent() == null) {
                 continue;
             }
-            String key = decision.getContent().replaceAll("[\\p{Punct}，。；：、\\s]", "");
-            if (key.isEmpty() || !keys.add(key)) {
+            String key = normalizeDecisionText(decision.getContent());
+            if (key.isEmpty()) {
                 continue;
             }
-            result.add(decision);
+            int match = -1;
+            for (int i = 0; i < keys.size(); i++) {
+                if (semanticallySame(keys.get(i), key)) {
+                    match = i;
+                    break;
+                }
+            }
+            if (match < 0) {
+                decision.setSourceFiles(mergeSourceList(decision.getSourceFiles()));
+                result.add(decision);
+                keys.add(key);
+                continue;
+            }
+            AiMinutesJson.Decision existing = result.get(match);
+            existing.setSourceFiles(mergeSourceList(existing.getSourceFiles(), decision.getSourceFiles()));
+            if (!hasText(existing.getQuote()) && hasText(decision.getQuote())) {
+                existing.setQuote(decision.getQuote());
+            }
         }
         return result;
+    }
+
+    /** 去掉标点和“会议决定/最终决定”等前缀，便于比较同一决定的不同说法 */
+    private String normalizeDecisionText(String content) {
+        String value = content == null ? "" : content.replaceAll("[\\p{Punct}，。；：、\\s]", "");
+        String[] prefixes = {"会议决定", "会上决定", "最终决定", "经讨论决定", "讨论后决定", "决定", "明确", "确认"};
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (String prefix : prefixes) {
+                if (value.startsWith(prefix) && value.length() > prefix.length()) {
+                    value = value.substring(prefix.length());
+                    changed = true;
+                }
+            }
+        }
+        return value;
+    }
+
+    /**
+     * 轻量语义去重：同一前缀（≥6 字）且尾部还有共同二元词，视为同一决定。
+     * 例如“统一使用 JWT 做登录鉴权”和“统一使用 JWT 作为鉴权方案”会合并；
+     * 而“统一使用 JWT”和“统一使用 OAuth”不会。
+     */
+    private boolean semanticallySame(String first, String second) {
+        if (first.equals(second) || first.contains(second) || second.contains(first)) {
+            return true;
+        }
+        int prefix = 0;
+        int max = Math.min(first.length(), second.length());
+        while (prefix < max && first.charAt(prefix) == second.charAt(prefix)) {
+            prefix++;
+        }
+        if (prefix < 6) {
+            return false;
+        }
+        String tailA = first.substring(prefix);
+        String tailB = second.substring(prefix);
+        if (tailA.isEmpty() || tailB.isEmpty()) {
+            return true;
+        }
+        for (int i = 0; i + 1 < tailA.length(); i++) {
+            if (tailB.contains(tailA.substring(i, i + 2))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private List<String> mergeSourceList(List<String> first, List<String> second) {
+        List<String> result = new ArrayList<>(mergeSourceList(first));
+        if (second != null) {
+            for (String source : second) {
+                if (hasText(source) && !result.contains(source)) {
+                    result.add(source);
+                }
+            }
+        }
+        return result;
+    }
+
+    private List<String> mergeSourceList(List<String> sources) {
+        List<String> result = new ArrayList<>();
+        if (sources != null) {
+            for (String source : sources) {
+                if (hasText(source) && !result.contains(source)) {
+                    result.add(source);
+                }
+            }
+        }
+        return result;
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     private String normalizePriority(String priority) {
@@ -225,6 +400,19 @@ public class MinutesPipeline {
         }
         if (json.getTodos() == null) {
             json.setTodos(new ArrayList<>());
+        }
+        if (json.getConflicts() == null) {
+            json.setConflicts(new ArrayList<>());
+        }
+        for (AiMinutesJson.Topic topic : json.getTopics()) {
+            if (topic != null) {
+                topic.setSourceFiles(mergeSourceList(topic.getSourceFiles()));
+            }
+        }
+        for (AiMinutesJson.Decision decision : json.getDecisions()) {
+            if (decision != null) {
+                decision.setSourceFiles(mergeSourceList(decision.getSourceFiles()));
+            }
         }
     }
 }

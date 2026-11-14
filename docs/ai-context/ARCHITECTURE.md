@@ -33,7 +33,7 @@ javaee期末大作业/
 │   ├── target/meeting-ai-0.0.1-SNAPSHOT.jar
 │   └── uploads/                        运行期上传文件（相对 backend 工作目录）
 ├── db/
-│   ├── schema.sql                      12 张表
+│   ├── schema.sql                      13 张表
 │   ├── seed.sql                        6 部门 + 6 员工（基线种子）
 │   ├── reset_demo.sql                  清业务数据，保留部门和员工
 │   └── migration_dispatch.sql          待办派发字段迁移
@@ -267,12 +267,13 @@ flowchart LR
    - `saveMinutes(mode, publishNow)` 收集表单，`POST` 或 `PUT /api/minutes`。
 3. **AI 识别摘要**：编辑器的「AI 识别议题/决策/待办」按钮调用 `POST /api/minutes/ai/extract?userId=`，返回结果只填表单，不落库；已有内容会先 `window.confirm` 提示替换。
 4. **AI 生成纪要**：详情页上传录音/文字稿后，若会议已结束自动 `POST /api/ai/task?meetingId=`；未结束时只保存素材并提示结束后自动生成。前端使用**全局任务中心**：`trackTask()` 把任务放进 `state.tasks`（Map），全局只保留一个 2 秒轮询器 `pollTrackedTasks()`，切页面/路由不会清掉任务；右下角 `#taskDock` 展示进度，任务完成/失败后保留结果卡片，点击可回到对应会议。进入详情时 `GET /api/ai/task/latest?meetingId=` 恢复该会议的进行中/失败状态；页面刷新时 `GET /api/ai/task/running` 恢复所有执行中任务。
+4.1 **多文件批量生成**：文件卡片勾选/全选 → `GET /api/file/batch-precheck` 预检 → `POST /api/file/batch-parse` 创建批次。`AiTaskRunner` 逐文件执行“转写/读取 → 切块 → 抽取 → 文件级归并”，写入 `ai_batch_item.extract_json`；全部文件完成后调用 `MinutesPipeline.mergeFiles` 跨文件归并，再归一化、落一份 `meeting_minutes` 草稿。任务状态 `SUCCESS / PARTIAL_SUCCESS / FAILED`，批次计数写入 `ai_task.batch_*`，逐文件状态通过 `AiTaskVO.items` 回传，前端 `syncFileCard` 实时更新文件卡片。
 5. **待办派发**：工作台「我发起的待确认」、会议详情「待办确认」、待办中心「我发起的」共用 `openDispatchModal(todoId)`；确认后 `POST /api/todo/{id}/dispatch?operatorId=`。批量走 `POST /api/todo/dispatch-batch?operatorId=`。
 6. **待办执行**：待办中心默认落「待我处理」；`todoActions(t)` 根据当前用户和状态只生成一个主按钮（接单/开始/完成/改派/确认派发），取消等次要操作收进行内「更多」。
 
 ## 5. 数据库模型
 
-### 5.1 表清单（当前实际 12 张）
+### 5.1 表清单（当前实际 13 张）
 
 | 表 | 作用 | 关键约束/索引 |
 |---|---|---|
@@ -284,7 +285,8 @@ flowchart LR
 | `meeting_minutes` | 纪要版本 | `uk_meeting_version(meeting_id,version)`；`summary TEXT`、`topics/decisions LONGTEXT`（JSON 字符串） |
 | `todo_item` | 待办 | `dispatch_status`、`dispatched_at`、`dispatcher_id`、`minutes_id`；`idx_assignee_status`、`idx_dispatch_status`、`idx_due_time`、`idx_meeting` |
 | `notify_message` | 站内信 | `type`、`biz_type`、`biz_id`、`read_flag`；`idx_user_read` |
-| `ai_task` | AI 任务状态机 | `uk_task_no`；`idx_biz`、`idx_status` |
+| `ai_task` | AI 任务状态机 | `uk_task_no`；`idx_biz`、`idx_status`；批量字段 `batch_total/batch_succeeded/batch_failed/current_file` |
+| `ai_batch_item` | 批量任务文件明细 | `batch_task_no + file_id` 唯一；记录逐文件状态、进度、错误和 `extract_json`；`idx_batch`、`idx_file` |
 | `ai_artifact` | AI 中间产物 | `task_id`、`stage`、`payload LONGTEXT`；`idx_task_stage` |
 | `ai_call_log` | LLM 调用日志 | `prompt/response LONGTEXT`、token、延迟、成功标记 |
 | `operation_log` | 操作审计 | `module/action/biz_id/detail`；`idx_module_biz` |
@@ -406,9 +408,11 @@ erDiagram
 | `GET` | `/api/ai/task/latest?meetingId=` | 最近一次任务，用于刷新后恢复进度；无任务返回 `null` |
 | `GET` | `/api/ai/task/running` | 所有执行中的任务（含会议标题），页面刷新后恢复全局任务中心 |
 | `GET` | `/api/ai/task/{taskNo}` | 轮询状态/进度/错误/耗时 |
-| `POST` | `/api/ai/task/{taskNo}/retry` | 只有 `FAILED` 可重试 |
+| `POST` | `/api/ai/task/{taskNo}/retry` | 只有 `FAILED` 可重试；批量任务会重置文件明细后重跑 |
 
-`AiTaskScheduler` 每 5 分钟回收运行超过 30 分钟的任务，置 `FAILED` 并同步 `meeting_file.parse_status`。
+批量任务状态额外支持 `PARTIAL_SUCCESS`（部分文件失败但已生成草稿）；`AiTaskVO` 带 `batchTotal/batchSucceeded/batchFailed/currentFile/items`，供 Dock 与文件卡片展示。
+
+`AiTaskScheduler` 每 5 分钟回收 `updated_at` 超过 30 分钟无进展的任务，置 `FAILED` 并同步 `meeting_file.parse_status`；批量任务只标记未成功的文件明细和文件，不覆盖已成功文件。
 
 ### 6.8 会议文件
 
@@ -420,8 +424,10 @@ erDiagram
 | `DELETE` | `/api/file/{id}?operatorId=` | 删除记录与磁盘文件 |
 | `POST` | `/api/file/batch-delete?operatorId=` | 批量删除 |
 | `POST` | `/api/file/{id}/parse?operatorId=` | 以该文件为输入创建 AI 任务，回写 `meeting.audio_path/transcript` |
+| `GET` | `/api/file/batch-precheck?meetingId=&fileIds=&operatorId=` | 批量生成前预检：文件数/大小/音频时长/预计耗时/不可用原因/限制提示 |
+| `POST` | `/api/file/batch-parse?meetingId=&operatorId=` | 请求体 `{"fileIds":[1,2]}`；创建一个批次任务 + 每文件明细，事务提交后异步执行 |
 | `GET` | `/api/file/{id}/preview` | 录音在线播放；支持 `Range`，返回 `206 Partial Content`，可直接给 `<audio>` 使用 |
-| `GET` | `/api/file/{id}/text` | 文字稿内容：`TEXT` 读磁盘文件，`AUDIO` 返回会议转写全文 |
+| `GET` | `/api/file/{id}/text` | 文字稿内容：`TEXT` 读磁盘文件，`AUDIO` 返回该文件自己的转写（兼容旧的会议级转写） |
 
 前端文件列表的文件名与「预览」按钮会打开非全屏 `.preview-modal`：录音展示 `<audio controls>` + 文字稿，纯文字稿只展示文本；支持右上角 ×、底部关闭和点击遮罩关闭，关闭时 `pause()` 音频并移除 Esc 监听。
 

@@ -13,9 +13,9 @@
 | AI 纪要 | 已实现，有成功任务与数据库产物 | 本地 whisper + Ollama；只产草稿，人工发布/派发 |
 | 摘要 AI 识别 | 已实现，手工验证过 | 手写摘要 → AI 填议题/决策/待办；不落库 |
 | 待办派发 | 已实现，手工验证过 | 草稿/已派发分离、批量、改派、接单/开始/完成 |
-| 自动化测试 | **已实现** | 8 个测试类、75 个用例；`mvn test` 全通过（2026-11-14） |
-| Git 版本管理 | **已建立** | 2026-11-14 初始化 `main`；当前功能分支 `feat/preview-task-dock`；提交规范见 `docs/GIT_WORKFLOW.md` |
-| 当前服务 | **运行中（2026-11-14 21:12 重启）** | `localhost:8080` 监听最新 jar；`/api/health` 可用 |
+| 自动化测试 | **已实现** | 9 个测试类、84 个用例；`mvn test` 全通过（2026-11-14） |
+| Git 版本管理 | **已建立** | 2026-11-14 初始化 `main`；当前功能分支 `feat/multi-file-batch-minutes`；提交规范见 `docs/GIT_WORKFLOW.md` |
+| 当前服务 | **运行中（2026-11-14 21:56 重启）** | `localhost:8080` 监听最新 jar；`/api/health` 返回 `db=13` |
 | 文档 | 本次建立 | `docs/ai-context/` 六份文档 |
 
 结论：**课程演示主链基本完成，演示环境已于 2026-11-14 17:12 恢复；工程化、测试、权限加固尚未完成。** 不能表述为“项目全部做完”或“生产可交付”。
@@ -29,7 +29,7 @@
 | Spring Boot 启动类、异步、定时、Mapper 扫描 | `MeetingAiApplication.java` | 已实现；构建成功 |
 | `Result/PageResult/BizException/GlobalExceptionHandler` | `common/` | 已实现；前端按 `code` 判断 |
 | MyBatis-Plus 分页插件 | `MybatisPlusConfig.java` | 已实现 |
-| 数据库 12 张表 | `db/schema.sql`、当前 `meeting_ai` | 已建；实际 12 张 |
+| 数据库 13 张表 | `db/schema.sql`、当前 `meeting_ai` | 已建；实际 13 张（含 `ai_batch_item`） |
 | 部门树 / 员工 CRUD | `org/` | 已实现；页面可操作 |
 | BCrypt 登录 | `auth/AuthService.java` | 已实现；无 Session/Token |
 | 会议 CRUD、参会人、上传 | `meeting/` | 已实现；手工验证 |
@@ -127,6 +127,20 @@
 | 跨页面进度 | 右下角 `#taskDock` 常驻，切路由不清任务；完成/失败保留 2 分钟结果卡，点击回会议详情 | 浏览器实测：工作台→待办中心仍常驻；后台转 SUCCESS 后卡片自动更新并可跳 `#meeting/3` |
 | 刷新恢复 | `GET /api/ai/task/running` 返回所有执行中任务（带会议标题） | `AiTaskController.running`；实测返回 `产品需求评审/EXTRACTING/70%` |
 | 无内存泄漏 | 全局只有一个 `setInterval`；`beforeunload` 清理轮询、结果卡定时器与 Esc 监听；预览关闭时暂停并卸载音频 | `app.js stopTaskPoller/cleanupModalRoot` |
+
+### 2.8 多文件批量生成统一纪要（本版新增）
+
+| 能力 | 实际实现 | 证据 |
+|---|---|---|
+| 批量预检 | `GET /api/file/batch-precheck` 返回文件数、总大小、音频时长、预计耗时、不可用原因和限制提示 | 会议 3 实测 `eligible=2`、音频 71 秒、预计 1–2 分钟；会议 6 实测文本批量预计 1 分钟 |
+| 批量任务 | `POST /api/file/batch-parse` 创建批次 + `ai_batch_item` 明细；同会议只能有一个运行中任务 | 实测 2 个 txt 批次日志 `succeeded=2`、`currentFile=null` |
+| 逐文件处理 | 音频 ASR / txt 读取 → 纠错 → 切块 → 抽取 → 文件级归并；逐文件写 `parse_status` 与 `extract_json` | `AiTaskRunner.runBatch/processBatchItem`；文件卡片实时变为转写中/抽取中/已解析 |
+| 跨文件归并 | `MinutesPipeline.mergeFiles` 把各文件结果合成一份草稿；失败退化为本地合并 | 2 个 txt 实测生成 1 份纪要，摘要覆盖两份文件 |
+| 来源标签 | `meeting_minutes.source_files` 保存成功/失败文件；topics/decisions 的 `sourceFiles`、todos 的 `sourceFile` 逐条保留 | UI 实测来源区显示 `batch-a.txt`、`batch-b.txt` |
+| 冲突待确认 | 跨文件矛盾不自动裁决，写入 `meeting_minutes.conflicts` 并在纪要卡片展示双方说法和来源 | 构造 JWT/Session 矛盾实测：冲突区 1 条，双方来源正确 |
+| 缺失文件提示 | 部分失败仍生成草稿，任务 `PARTIAL_SUCCESS`，来源区红色标出未纳入文件 | `ai_task.batch_failed` + `source_files.status=FAILED` |
+| 语义去重 | `MinutesPipeline` 对决策做前缀+尾部二元词去重，合并 sourceFiles | 单测 `MinutesPipelineTest`；实测 JWT 重复决策合并为 1 条且来源为两个文件 |
+| 任务中心 | Dock 显示批量总数/成功/失败/当前文件；文件卡片逐文件更新，不强制刷新 | 浏览器实测：全选 → 预检 → 开始生成 → Dock 进度 → 完成后统一草稿 |
 
 ## 3. 已实现但尚未复验
 
@@ -244,13 +258,15 @@
 | 项 | 值 |
 |---|---|
 | 最新 jar | `backend/target/meeting-ai-0.0.1-SNAPSHOT.jar` |
-| jar 构建时间 | 约 `2026-11-14 08:31:15` |
-| 8080 | **已监听（2026-11-14 20:24）**；`/api/health` 返回 `code=0`、`db=12` |
+| jar 构建时间 | 约 `2026-11-14 21:56` |
+| 8080 | **已监听（2026-11-14 21:56）**；`/api/health` 返回 `code=0`、`db=13` |
 | Java 进程 | 已启动最新 jar；进程处于运行状态 |
-| 数据库 | 可连接，`meeting_ai` 12 张表 |
+| 数据库 | 可连接，`meeting_ai` 13 张表 |
 | 页面最小回归 | 2026-11-14 17:12–17:15 完成：会议/待办/组织/消息四页、会议详情、新建会议弹窗均正常；控制台无报错 |
 
 ## 8. 最近完成的工作（按时间倒序）
+
+**2026-11-14 22:10 多文件批量生成统一纪要**：新增 `ai_batch_item` 表与 `meeting_file.content/content_source`、`ai_task.batch_*`、`meeting_minutes.source_files/conflicts/batch_task_no`；启动时通过 `BatchSchemaInitializer` 幂等补字段。新增批量预检与批量解析接口；`AiTaskRunner` 逐文件转写/读取、抽取、文件级归并，再跨文件归并成一份草稿；支持 `PARTIAL_SUCCESS`、缺失文件提示、来源标签与冲突待确认。前端文件卡片支持全选/批量生成、预检弹窗、Dock 批量进度和逐文件状态；纪要编辑器保存后保留来源标签。新增 `MinutesPipelineTest` 与批量接口单测，`mvn test` 84/84；真实双 txt 批量任务 2/2 成功（约 30 秒），浏览器实测全流程通过；临时会议与测试草稿已清理，演示数据恢复为 5 会议/2 纪要/7 待办/2 AI 任务。
 
 **2026-11-14 21:20 文件预览与后台任务持久化**：新增 `GET /api/file/{id}/preview`（流式 + Range 206）和 `GET /api/file/{id}/text`；会议文件列表支持点文件名/「预览」打开非全屏弹窗，录音含 `<audio controls>` 与对应文字稿，文字稿只读展示，支持 ×/底部按钮/遮罩/Esc 关闭并在关闭时销毁音频。前端轮询从单例 `pollTimer` 改为全局 `state.tasks` Map + 单一轮询器 + 右下角任务 Dock，切换路由不再清除任务；新增 `GET /api/ai/task/running`，页面刷新可恢复执行中任务；任务完成不强制跳转，结果卡保留 2 分钟可点击回到会议。新增 6 个单元测试（FileService 预览/文本 5 个、AiTaskService running 1 个），`mvn test` 75/75 通过；T-51/T-52 浏览器实测通过；临时测试任务已清理。
 

@@ -20,6 +20,11 @@ public class MeetingMinutes {
     private String decisions;
     private String source;
     private String confirmStatus;
+    private String batchTaskNo;
+    /** 来源文件 JSON 数组，含成功/失败状态 */
+    private String sourceFiles;
+    /** 跨文件冲突 JSON 数组 */
+    private String conflicts;
     private Long createdBy;
     private Long publishedBy;
     private LocalDateTime publishedAt;

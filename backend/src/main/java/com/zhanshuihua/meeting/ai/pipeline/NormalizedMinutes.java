@@ -11,4 +11,5 @@ public class NormalizedMinutes {
     private List<AiMinutesJson.Topic> topics;
     private List<AiMinutesJson.Decision> decisions;
     private List<TodoDraft> todos;
+    private List<AiMinutesJson.Conflict> conflicts;
 }

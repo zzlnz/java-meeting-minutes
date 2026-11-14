@@ -2,7 +2,10 @@ package com.zhanshuihua.meeting.ai.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.zhanshuihua.meeting.ai.dto.AiTaskVO;
+import com.zhanshuihua.meeting.ai.dto.BatchItemVO;
+import com.zhanshuihua.meeting.ai.entity.AiBatchItem;
 import com.zhanshuihua.meeting.ai.entity.AiTask;
+import com.zhanshuihua.meeting.ai.mapper.AiBatchItemMapper;
 import com.zhanshuihua.meeting.ai.mapper.AiTaskMapper;
 import com.zhanshuihua.meeting.common.BizException;
 import com.zhanshuihua.meeting.file.entity.MeetingFile;
@@ -31,6 +34,7 @@ public class AiTaskService {
     private final MeetingService meetingService;
     private final AiTaskRunner runner;
     private final MeetingFileMapper fileMapper;
+    private final AiBatchItemMapper batchItemMapper;
 
     public AiTaskVO create(Long meetingId) {
         Meeting m = meetingService.getMeeting(meetingId);
@@ -58,6 +62,60 @@ public class AiTaskService {
 
         trigger(t.getId());
         return toVO(t);
+    }
+
+    /**
+     * 创建批量任务：一个批次任务 + 每个文件一条明细。
+     * 批次串行执行，最终只产出一份统一纪要草稿。
+     */
+    public AiTaskVO createBatch(Long meetingId, List<MeetingFile> files) {
+        meetingService.getMeeting(meetingId);
+        if (files == null || files.isEmpty()) {
+            throw new BizException("请选择要生成纪要的文件");
+        }
+        if (hasRunningTask(meetingId)) {
+            throw new BizException(409, "该会议已有生成任务在进行中");
+        }
+
+        AiTask t = new AiTask();
+        t.setTaskNo(UUID.randomUUID().toString().replace("-", ""));
+        t.setBizType("MEETING_MINUTES");
+        t.setBizId(meetingId);
+        t.setStatus("QUEUED");
+        t.setStage("QUEUED");
+        t.setProgress(0);
+        t.setRetryCount(0);
+        t.setModel("qwen3.5:9b");
+        t.setBatchTotal(files.size());
+        t.setBatchSucceeded(0);
+        t.setBatchFailed(0);
+        t.setCurrentFile(files.get(0).getOriginalName());
+        taskMapper.insert(t);
+
+        for (MeetingFile f : files) {
+            AiBatchItem item = new AiBatchItem();
+            item.setBatchTaskNo(t.getTaskNo());
+            item.setFileId(f.getId());
+            item.setFileName(f.getOriginalName());
+            item.setCategory(f.getCategory());
+            item.setStatus("QUEUED");
+            item.setProgress(0);
+            batchItemMapper.insert(item);
+        }
+        trigger(t.getId());
+        return toVO(t);
+    }
+
+    /** 当前会议是否有执行中的任务（批量或单文件） */
+    public boolean hasRunningTask(Long meetingId) {
+        if (meetingId == null) {
+            return false;
+        }
+        Long count = taskMapper.selectCount(Wrappers.<AiTask>lambdaQuery()
+                .eq(AiTask::getBizType, "MEETING_MINUTES")
+                .eq(AiTask::getBizId, meetingId)
+                .in(AiTask::getStatus, RUNNING));
+        return count != null && count > 0;
     }
 
     /**
@@ -122,11 +180,38 @@ public class AiTaskService {
         t.setErrorMsg(null);
         t.setRetryCount(t.getRetryCount() == null ? 1 : t.getRetryCount() + 1);
         t.setFinishedAt(null);
-        taskMapper.updateById(t);
-        fileMapper.update(null, Wrappers.<MeetingFile>lambdaUpdate()
-                .eq(MeetingFile::getTaskNo, t.getTaskNo())
-                .set(MeetingFile::getParseStatus, "PARSING")
-                .set(MeetingFile::getErrorMsg, null));
+        t.setCurrentFile(null);
+        t.setBatchSucceeded(0);
+        t.setBatchFailed(0);
+        taskMapper.update(null, Wrappers.<AiTask>lambdaUpdate()
+                .eq(AiTask::getId, t.getId())
+                .set(AiTask::getStatus, "QUEUED")
+                .set(AiTask::getStage, null)
+                .set(AiTask::getProgress, 0)
+                .set(AiTask::getErrorMsg, null)
+                .set(AiTask::getRetryCount, t.getRetryCount())
+                .set(AiTask::getFinishedAt, null)
+                .set(AiTask::getCurrentFile, null)
+                .set(AiTask::getBatchSucceeded, 0)
+                .set(AiTask::getBatchFailed, 0));
+        if (t.getBatchTotal() != null && t.getBatchTotal() > 0) {
+            batchItemMapper.update(null, Wrappers.<AiBatchItem>lambdaUpdate()
+                    .eq(AiBatchItem::getBatchTaskNo, t.getTaskNo())
+                    .set(AiBatchItem::getStatus, "QUEUED")
+                    .set(AiBatchItem::getProgress, 0)
+                    .set(AiBatchItem::getStage, null)
+                    .set(AiBatchItem::getErrorMsg, null)
+                    .set(AiBatchItem::getExtractJson, null));
+            fileMapper.update(null, Wrappers.<MeetingFile>lambdaUpdate()
+                    .eq(MeetingFile::getTaskNo, t.getTaskNo())
+                    .set(MeetingFile::getParseStatus, "QUEUED")
+                    .set(MeetingFile::getErrorMsg, null));
+        } else {
+            fileMapper.update(null, Wrappers.<MeetingFile>lambdaUpdate()
+                    .eq(MeetingFile::getTaskNo, t.getTaskNo())
+                    .set(MeetingFile::getParseStatus, "QUEUED")
+                    .set(MeetingFile::getErrorMsg, null));
+        }
         trigger(t.getId());
         return toVO(t);
     }
@@ -148,6 +233,26 @@ public class AiTaskService {
         vo.setProgress(t.getProgress());
         vo.setErrorMsg(t.getErrorMsg());
         vo.setCostMs(t.getCostMs());
+        vo.setBatchTotal(t.getBatchTotal() == null ? 0 : t.getBatchTotal());
+        vo.setBatchSucceeded(t.getBatchSucceeded() == null ? 0 : t.getBatchSucceeded());
+        vo.setBatchFailed(t.getBatchFailed() == null ? 0 : t.getBatchFailed());
+        vo.setCurrentFile(t.getCurrentFile());
+        if (vo.getBatchTotal() > 0) {
+            List<AiBatchItem> items = batchItemMapper.selectList(Wrappers.<AiBatchItem>lambdaQuery()
+                    .eq(AiBatchItem::getBatchTaskNo, t.getTaskNo())
+                    .orderByAsc(AiBatchItem::getId));
+            vo.setItems(items.stream().map(item -> {
+                BatchItemVO iv = new BatchItemVO();
+                iv.setFileId(item.getFileId());
+                iv.setFileName(item.getFileName());
+                iv.setCategory(item.getCategory());
+                iv.setStatus(item.getStatus());
+                iv.setStage(item.getStage());
+                iv.setProgress(item.getProgress());
+                iv.setErrorMsg(item.getErrorMsg());
+                return iv;
+            }).toList());
+        }
         vo.setStartedAt(t.getStartedAt());
         vo.setFinishedAt(t.getFinishedAt());
         return vo;

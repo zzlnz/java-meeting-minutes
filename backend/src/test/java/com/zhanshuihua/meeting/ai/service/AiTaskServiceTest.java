@@ -1,8 +1,11 @@
 package com.zhanshuihua.meeting.ai.service;
 
+import com.zhanshuihua.meeting.ai.entity.AiBatchItem;
 import com.zhanshuihua.meeting.ai.entity.AiTask;
+import com.zhanshuihua.meeting.ai.mapper.AiBatchItemMapper;
 import com.zhanshuihua.meeting.ai.mapper.AiTaskMapper;
 import com.zhanshuihua.meeting.common.BizException;
+import com.zhanshuihua.meeting.file.entity.MeetingFile;
 import com.zhanshuihua.meeting.file.mapper.MeetingFileMapper;
 import com.zhanshuihua.meeting.meeting.entity.Meeting;
 import com.zhanshuihua.meeting.meeting.service.MeetingService;
@@ -24,15 +27,17 @@ import static org.mockito.Mockito.when;
 class AiTaskServiceTest {
 
     private AiTaskMapper taskMapper;
+    private AiBatchItemMapper batchItemMapper;
     private MeetingService meetingService;
     private AiTaskService service;
 
     @BeforeEach
     void setUp() {
         taskMapper = mock(AiTaskMapper.class);
+        batchItemMapper = mock(AiBatchItemMapper.class);
         meetingService = mock(MeetingService.class);
         service = new AiTaskService(taskMapper, meetingService, mock(AiTaskRunner.class),
-                mock(MeetingFileMapper.class));
+                mock(MeetingFileMapper.class), batchItemMapper);
     }
 
     @Test
@@ -121,5 +126,60 @@ class AiTaskServiceTest {
         assertEquals(1, list.size());
         assertEquals("run-1", list.get(0).getTaskNo());
         assertEquals("登录模块评审会", list.get(0).getMeetingTitle());
+    }
+
+    @Test
+    @DisplayName("批量任务返回每个文件的进度明细")
+    void createBatchReturnsBatchItems() {
+        Meeting m = new Meeting();
+        m.setId(1L);
+        when(meetingService.getMeeting(1L)).thenReturn(m);
+        when(taskMapper.selectCount(any())).thenReturn(0L);
+        AiBatchItem first = new AiBatchItem();
+        first.setFileId(10L);
+        first.setFileName("a.txt");
+        first.setCategory("TEXT");
+        first.setStatus("QUEUED");
+        first.setProgress(0);
+        AiBatchItem second = new AiBatchItem();
+        second.setFileId(11L);
+        second.setFileName("b.txt");
+        second.setCategory("TEXT");
+        second.setStatus("QUEUED");
+        second.setProgress(0);
+        when(batchItemMapper.selectList(any())).thenReturn(List.of(first, second));
+
+        MeetingFile f1 = new MeetingFile();
+        f1.setId(10L);
+        f1.setOriginalName("a.txt");
+        f1.setCategory("TEXT");
+        MeetingFile f2 = new MeetingFile();
+        f2.setId(11L);
+        f2.setOriginalName("b.txt");
+        f2.setCategory("TEXT");
+
+        var vo = service.createBatch(1L, List.of(f1, f2));
+
+        assertEquals(2, vo.getBatchTotal());
+        assertEquals(2, vo.getItems().size());
+        assertEquals("a.txt", vo.getItems().get(0).getFileName());
+    }
+
+    @Test
+    @DisplayName("已有运行中任务时拒绝创建批次")
+    void createBatchRejectsRunningTask() {
+        Meeting m = new Meeting();
+        m.setId(1L);
+        when(meetingService.getMeeting(1L)).thenReturn(m);
+        when(taskMapper.selectCount(any())).thenReturn(1L);
+        MeetingFile f = new MeetingFile();
+        f.setId(10L);
+        f.setOriginalName("a.txt");
+        f.setCategory("TEXT");
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.createBatch(1L, List.of(f)));
+
+        assertEquals(409, ex.getCode());
     }
 }

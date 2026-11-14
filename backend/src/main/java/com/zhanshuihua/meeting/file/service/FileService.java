@@ -7,6 +7,7 @@ import com.zhanshuihua.meeting.ai.service.AiTaskService;
 import com.zhanshuihua.meeting.common.AuditService;
 import com.zhanshuihua.meeting.common.BizException;
 import com.zhanshuihua.meeting.common.PageResult;
+import com.zhanshuihua.meeting.file.dto.BatchPrecheckVO;
 import com.zhanshuihua.meeting.file.dto.FileForm;
 import com.zhanshuihua.meeting.file.dto.FileVO;
 import com.zhanshuihua.meeting.file.entity.MeetingFile;
@@ -49,9 +50,14 @@ import java.util.stream.Collectors;
 public class FileService {
 
     private static final Set<String> EXT_WHITE_LIST = Set.of("mp3", "m4a", "wav", "aac", "amr", "txt");
+    private static final Set<String> RUNNING_STATUS = Set.of(
+            "QUEUED", "PARSING", "TRANSCRIBING", "EXTRACTING");
     private static final long MAX_TEXT_SIZE = 2L * 1024 * 1024;
     private static final int MAX_TAGS = 5;
     private static final int MAX_TAG_LENGTH = 20;
+    private static final int MAX_BATCH_FILES = 10;
+    private static final long MAX_BATCH_SIZE = 1024L * 1024 * 1024;
+    private static final int MAX_BATCH_AUDIO_SECONDS = 3 * 60 * 60;
 
     private final MeetingFileMapper fileMapper;
     private final MeetingMapper meetingMapper;
@@ -59,6 +65,7 @@ public class FileService {
     private final AiTaskService aiTaskService;
     private final SysUserMapper userMapper;
     private final AuditService auditService;
+    private final FileContentReader contentReader;
 
     @Value("${meeting.upload-dir:./uploads}")
     private String uploadDir;
@@ -140,7 +147,7 @@ public class FileService {
         MeetingFile f = get(id);
         Meeting m = meetingService.getMeeting(f.getMeetingId());
         checkPermission(m, operatorId, f.getUploadedBy());
-        if ("PARSING".equals(f.getParseStatus())) {
+        if (isRunning(f.getParseStatus())) {
             throw new BizException(409, "该文件正在解析中");
         }
         if ("AUDIO".equals(f.getCategory())) {
@@ -149,16 +156,205 @@ public class FileService {
             m.setAudioSize(f.getFileSize());
             meetingMapper.updateById(m);
         } else {
-            m.setTranscript(readText(f));
+            String text = StringUtils.hasText(f.getContent()) ? f.getContent() : contentReader.readText(f);
+            m.setTranscript(text);
             m.setTranscriptSource("MANUAL");
             meetingMapper.updateById(m);
+            f.setContent(text);
+            f.setContentSource("MANUAL");
         }
         AiTaskVO task = aiTaskService.create(m.getId());
-        f.setParseStatus("PARSING");
+        f.setParseStatus("QUEUED");
         f.setTaskNo(task.getTaskNo());
         f.setErrorMsg(null);
         fileMapper.updateById(f);
         auditService.record(operatorId, "FILE", "PARSE", id, "开始解析：" + f.getOriginalName());
+        return task;
+    }
+
+    /**
+     * 批量生成前的预检：只读，不创建任务。
+     * 返回可用文件、不可用原因、大小/时长/预计耗时和限制提示。
+     */
+    public BatchPrecheckVO batchPrecheck(Long meetingId, List<Long> fileIds, Long operatorId) {
+        Meeting m = meetingService.getMeeting(meetingId);
+        checkPermission(m, operatorId, null);
+
+        List<MeetingFile> files = resolveBatchFiles(meetingId, fileIds);
+        BatchPrecheckVO vo = new BatchPrecheckVO();
+        vo.setMeetingId(meetingId);
+        vo.setTotalSelected(files.size());
+        if (fileIds != null && !fileIds.isEmpty()
+                && files.size() < (int) fileIds.stream().filter(Objects::nonNull).distinct().count()) {
+            vo.getWarnings().add("部分文件不存在或不属于该会议，已自动忽略");
+        }
+        if (files.isEmpty()) {
+            vo.setCanStart(false);
+            vo.setBlockReason("没有可用的文件");
+            return vo;
+        }
+
+        boolean running = aiTaskService.hasRunningTask(meetingId);
+        vo.setRunning(running);
+        if (running) {
+            vo.setCanStart(false);
+            vo.setBlockReason("当前会议已有生成任务在运行，请等待完成");
+        }
+
+        int audioSeconds = 0;
+        int textChars = 0;
+        long totalSize = 0;
+        boolean durationEstimated = false;
+        for (MeetingFile f : files) {
+            totalSize += f.getFileSize() == null ? 0 : f.getFileSize();
+            if (isRunning(f.getParseStatus())) {
+                unavailable(vo, f, "该文件正在解析中");
+                continue;
+            }
+            if ("TEXT".equals(f.getCategory())) {
+                String content;
+                try {
+                    content = contentReader.readText(f);
+                } catch (BizException e) {
+                    unavailable(vo, f, e.getMessage());
+                    continue;
+                }
+                if (!StringUtils.hasText(content)) {
+                    unavailable(vo, f, "文字稿内容为空");
+                    continue;
+                }
+                textChars += content.length();
+                vo.getEligibleFiles().add(batchFile(f, null));
+            } else if ("AUDIO".equals(f.getCategory())) {
+                Path path = contentReader.resolve(f);
+                if (!Files.exists(path)) {
+                    unavailable(vo, f, "磁盘文件缺失");
+                    continue;
+                }
+                Integer duration = contentReader.probeDurationSeconds(f);
+                if (duration == null) {
+                    duration = estimateAudioSeconds(f.getFileSize());
+                    durationEstimated = true;
+                }
+                audioSeconds += duration;
+                vo.getEligibleFiles().add(batchFile(f, duration));
+            } else {
+                unavailable(vo, f, "暂不支持该文件类型");
+            }
+        }
+
+        vo.setEligibleCount(vo.getEligibleFiles().size());
+        vo.setUnavailableCount(vo.getUnavailableFiles().size());
+        vo.setTotalSize(totalSize);
+        vo.setTotalSizeText(sizeText(totalSize));
+        vo.setAudioDurationSeconds(audioSeconds);
+        vo.setAudioDurationText(durationText(audioSeconds));
+        vo.setDurationEstimated(durationEstimated);
+
+        if (vo.isCanStart() == false && vo.getBlockReason() == null && vo.getEligibleCount() == 0) {
+            vo.setBlockReason("没有可用的文件");
+        }
+        if (files.size() > MAX_BATCH_FILES) {
+            vo.setCanStart(false);
+            vo.setBlockReason("一次最多选择 " + MAX_BATCH_FILES + " 个文件");
+        }
+        if (audioSeconds > MAX_BATCH_AUDIO_SECONDS) {
+            vo.setCanStart(false);
+            vo.setBlockReason("音频总时长超过 3 小时，请分批生成");
+        }
+        if (totalSize > MAX_BATCH_SIZE) {
+            vo.setCanStart(false);
+            vo.setBlockReason("文件总大小超过 1GB，请分批生成");
+        }
+        if ("CANCELLED".equals(m.getStatus())) {
+            vo.setCanStart(false);
+            vo.setBlockReason("会议已取消，不能生成纪要");
+        }
+        if ("PUBLISHED".equals(m.getStatus())) {
+            vo.getWarnings().add("当前纪要已发布，批量生成会创建一个新的草稿版本");
+        }
+        if ("DRAFT".equals(m.getStatus()) || "ONGOING".equals(m.getStatus())) {
+            vo.getWarnings().add("会议尚未结束，生成结果不会进入待确认；建议结束会议后再生成");
+        }
+        if (durationEstimated) {
+            vo.getWarnings().add("部分音频无法读取精确时长，预计耗时按文件大小估算");
+        }
+
+        long estimatedChars = textChars + (long) audioSeconds * 3;
+        int asr = (int) Math.ceil(audioSeconds * 0.35);
+        int llm = (int) Math.ceil(estimatedChars / 1200.0) * 4;
+        int total = Math.max(20, asr + llm + vo.getEligibleCount() * 5 + 10);
+        vo.setEstimatedMinSeconds((int) Math.round(total * 0.7));
+        vo.setEstimatedMaxSeconds((int) Math.round(total * 1.5));
+        int minMinutes = Math.max(1, (int) Math.ceil(vo.getEstimatedMinSeconds() / 60.0));
+        int maxMinutes = Math.max(minMinutes, (int) Math.ceil(vo.getEstimatedMaxSeconds() / 60.0));
+        vo.setEstimatedText(minMinutes == maxMinutes
+                ? "约 " + minMinutes + " 分钟"
+                : "约 " + minMinutes + "–" + maxMinutes + " 分钟");
+        if (vo.getEligibleCount() > 0 && vo.getBlockReason() == null) {
+            vo.setCanStart(true);
+        }
+        return vo;
+    }
+
+    /** 创建一个批次任务：同一场会议、多个文件、最终生成一份统一纪要 */
+    @Transactional(rollbackFor = Exception.class)
+    public AiTaskVO batchParse(Long meetingId, List<Long> fileIds, Long operatorId) {
+        Meeting m = meetingService.getMeeting(meetingId);
+        checkPermission(m, operatorId, null);
+        if (fileIds == null || fileIds.isEmpty()) {
+            throw new BizException("请选择要生成纪要的文件");
+        }
+        if (fileIds.size() > MAX_BATCH_FILES) {
+            throw new BizException("一次最多选择 " + MAX_BATCH_FILES + " 个文件");
+        }
+        List<MeetingFile> files = resolveBatchFiles(meetingId, fileIds);
+        if (files.size() != (int) fileIds.stream().filter(Objects::nonNull).distinct().count()) {
+            throw new BizException("部分文件不存在或不属于该会议");
+        }
+        if ("CANCELLED".equals(m.getStatus())) {
+            throw new BizException(409, "会议已取消，不能生成纪要");
+        }
+        if (aiTaskService.hasRunningTask(meetingId)) {
+            throw new BizException(409, "当前会议已有生成任务在运行");
+        }
+        long totalSize = files.stream().mapToLong(f -> f.getFileSize() == null ? 0 : f.getFileSize()).sum();
+        if (totalSize > MAX_BATCH_SIZE) {
+            throw new BizException("文件总大小超过 1GB，请分批生成");
+        }
+        int audioSeconds = 0;
+        for (MeetingFile f : files) {
+            if (isRunning(f.getParseStatus())) {
+                throw new BizException(409, "文件正在解析中：" + f.getOriginalName());
+            }
+            if ("TEXT".equals(f.getCategory())) {
+                String content = StringUtils.hasText(f.getContent())
+                        ? f.getContent() : contentReader.readText(f);
+                if (!StringUtils.hasText(content)) {
+                    throw new BizException("文字稿内容为空：" + f.getOriginalName());
+                }
+            } else if ("AUDIO".equals(f.getCategory())) {
+                if (!Files.exists(contentReader.resolve(f))) {
+                    throw new BizException("音频文件不存在：" + f.getOriginalName());
+                }
+                Integer duration = contentReader.probeDurationSeconds(f);
+                audioSeconds += duration == null ? estimateAudioSeconds(f.getFileSize()) : duration;
+            } else {
+                throw new BizException("暂不支持该文件类型：" + f.getOriginalName());
+            }
+        }
+        if (audioSeconds > MAX_BATCH_AUDIO_SECONDS) {
+            throw new BizException("音频总时长超过 3 小时，请分批生成");
+        }
+        AiTaskVO task = aiTaskService.createBatch(meetingId, files);
+        for (MeetingFile f : files) {
+            f.setParseStatus("QUEUED");
+            f.setTaskNo(task.getTaskNo());
+            f.setErrorMsg(null);
+            fileMapper.updateById(f);
+        }
+        auditService.record(operatorId, "FILE", "BATCH_PARSE", meetingId,
+                "批量生成纪要：" + files.size() + " 个文件");
         return task;
     }
 
@@ -168,28 +364,29 @@ public class FileService {
         if (!"AUDIO".equals(f.getCategory())) {
             throw new BizException("只有录音文件支持在线播放");
         }
-        Path dir = Paths.get(uploadDir).toAbsolutePath().normalize();
-        Path target = dir.resolve(f.getStoredName()).normalize();
-        if (!target.startsWith(dir) || !Files.exists(target)) {
+        Path target = contentReader.resolve(f);
+        if (!Files.exists(target)) {
             throw new BizException(404, "文件不存在或已被删除");
         }
         return target;
     }
 
-    /** 文字稿预览：TEXT 读文件，AUDIO 返回会议转写全文 */
+    /** 文字稿预览：优先返回该文件自己的内容，兼容旧的会议级转写 */
     public Map<String, Object> text(Long id) {
         MeetingFile f = get(id);
         String content;
         if ("TEXT".equals(f.getCategory())) {
-            content = readText(f);
+            content = StringUtils.hasText(f.getContent()) ? f.getContent() : contentReader.readText(f);
+        } else if (StringUtils.hasText(f.getContent())) {
+            content = f.getContent();
         } else {
-            Meeting m = meetingService.getMeeting(f.getMeetingId());
-            content = m.getTranscript();
+            content = meetingService.getMeeting(f.getMeetingId()).getTranscript();
         }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("id", f.getId());
         data.put("fileName", f.getOriginalName());
         data.put("category", f.getCategory());
+        data.put("contentSource", f.getContentSource());
         data.put("content", content == null ? "" : content);
         return data;
     }
@@ -233,6 +430,14 @@ public class FileService {
         f.setTags(audio ? "录音" : "文字稿");
         f.setParseStatus("UPLOADED");
         f.setUploadedBy(uploadedBy);
+        if (!audio) {
+            try {
+                f.setContent(new String(file.getBytes(), StandardCharsets.UTF_8));
+                f.setContentSource("MANUAL");
+            } catch (IOException e) {
+                throw new BizException("文字稿读取失败");
+            }
+        }
         fileMapper.insert(f);
 
         // 同步会议当前输入，保持既有“AI 生成纪要”入口可用
@@ -241,15 +446,69 @@ public class FileService {
             m.setAudioName(original);
             m.setAudioSize(file.getSize());
         } else {
-            try {
-                m.setTranscript(new String(file.getBytes(), StandardCharsets.UTF_8));
-                m.setTranscriptSource("MANUAL");
-            } catch (IOException e) {
-                throw new BizException("文字稿读取失败");
-            }
+            m.setTranscript(f.getContent());
+            m.setTranscriptSource("MANUAL");
         }
         meetingMapper.updateById(m);
         return f.getId();
+    }
+
+    private List<MeetingFile> resolveBatchFiles(Long meetingId, List<Long> fileIds) {
+        var qw = Wrappers.<MeetingFile>lambdaQuery().eq(MeetingFile::getMeetingId, meetingId);
+        if (fileIds != null && !fileIds.isEmpty()) {
+            List<Long> ids = fileIds.stream().filter(Objects::nonNull).distinct().toList();
+            if (ids.isEmpty()) {
+                return List.of();
+            }
+            qw.in(MeetingFile::getId, ids);
+        }
+        qw.orderByAsc(MeetingFile::getId);
+        return fileMapper.selectList(qw);
+    }
+
+    private boolean isRunning(String parseStatus) {
+        return parseStatus != null && RUNNING_STATUS.contains(parseStatus);
+    }
+
+    private void unavailable(BatchPrecheckVO vo, MeetingFile f, String reason) {
+        BatchPrecheckVO.UnavailableFile item = new BatchPrecheckVO.UnavailableFile();
+        item.setId(f.getId());
+        item.setOriginalName(f.getOriginalName());
+        item.setReason(reason);
+        vo.getUnavailableFiles().add(item);
+    }
+
+    private BatchPrecheckVO.BatchFileVO batchFile(MeetingFile f, Integer duration) {
+        BatchPrecheckVO.BatchFileVO item = new BatchPrecheckVO.BatchFileVO();
+        item.setId(f.getId());
+        item.setOriginalName(f.getOriginalName());
+        item.setCategory(f.getCategory());
+        item.setFileSize(f.getFileSize());
+        item.setFileSizeText(sizeText(f.getFileSize()));
+        item.setDurationSeconds(duration);
+        item.setDurationText(duration == null ? "—" : durationText(duration));
+        item.setStatus(f.getParseStatus());
+        return item;
+    }
+
+    private int estimateAudioSeconds(Long size) {
+        if (size == null || size <= 0) {
+            return 0;
+        }
+        // 按 128kbps 估算：1 秒约 16KB
+        return (int) Math.max(1, size / 16000);
+    }
+
+    private String durationText(int seconds) {
+        if (seconds <= 0) {
+            return "—";
+        }
+        int minutes = seconds / 60;
+        int rest = seconds % 60;
+        if (minutes == 0) {
+            return rest + " 秒";
+        }
+        return minutes + " 分" + (rest > 0 ? " " + rest + " 秒" : "");
     }
 
     private void deleteOne(Long id, Long operatorId) {
@@ -282,19 +541,6 @@ public class FileService {
             }
         } catch (IOException e) {
             // 磁盘删除失败不回滚数据库记录，避免文件列表永远删不掉
-        }
-    }
-
-    private String readText(MeetingFile f) {
-        Path dir = Paths.get(uploadDir).toAbsolutePath().normalize();
-        Path target = dir.resolve(f.getStoredName()).normalize();
-        if (!target.startsWith(dir)) {
-            throw new BizException("文件路径非法");
-        }
-        try {
-            return Files.readString(target, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new BizException("读取文字稿失败，请重新上传");
         }
     }
 

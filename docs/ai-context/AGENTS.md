@@ -1,7 +1,7 @@
 # Agent 开发规范（AGENTS）
 
 > **所有后续 Agent 开始工作前，先读本文件，再读 [PROJECT.md](PROJECT.md) / [ARCHITECTURE.md](ARCHITECTURE.md) / [PROGRESS.md](PROGRESS.md) / [DECISIONS.md](DECISIONS.md) / [TESTING.md](TESTING.md)。**
-> 当前快照：2026-11-14。代码是事实来源；文档是项目记忆；Git 是修改记录（已初始化，`main` 分支）；测试是质量依据（当前没有自动化测试）。
+> 当前快照：2026-11-14。代码是事实来源；文档是项目记忆；Git 是修改记录（已初始化，`main` 分支）；测试是质量依据（已有 9 个测试类、84 个用例）。
 
 ## 1. 项目基本盘
 
@@ -9,10 +9,10 @@
 - 后端：`backend/`（Spring Boot 3.3.5、Java 17、MyBatis-Plus 3.5.7、MySQL 8.4）
 - 前端：`backend/src/main/resources/static/`（原生 HTML/CSS/JS，无构建）
 - AI：`backend/src/main/java/com/zhanshuihua/meeting/ai/` + `backend/asr/transcribe.py`
-- 数据库：`meeting_ai`（11 张表）
+- 数据库：`meeting_ai`（13 张表）
 - 运行：`http://localhost:8080`；入口 `/index.html`（登录）、`/app.html`（工作台）
-- **仓库已初始化 Git，当前分支 `main`；没有 `backend/src/test` 测试源码**。可以用 `git log` 查历史，但历史从 2026-11-14 基线开始，之前的改动不可追溯。
-- **当前 8080 已启动（2026-11-14 17:12 恢复）**；服务是本地 `nohup` 进程，终端/机器重启后需要重新启动。开始验收前先确认 `/api/health`，不要在没有启动服务的情况下宣称“页面正常”。
+- **仓库已初始化 Git，主分支 `main`；已有 `backend/src/test` 测试源码（9 类 / 84 用例）**。功能开发使用 `feat/*` 分支，合并前跑全量测试。
+- **当前 8080 已启动（2026-11-14 21:56 重启）**；服务是本地进程，终端/机器重启后需要重新启动。开始验收前先确认 `/api/health`，不要在没有启动服务的情况下宣称“页面正常”。
 
 ## 2. 修改前必须做的事
 
@@ -85,14 +85,15 @@
 
 ## 6. 测试要求
 
-当前没有自动化测试。任何改动至少完成：
+当前已有 9 个测试类、84 个用例。任何改动至少完成：
 
-1. `mvn -B -DskipTests package` 成功（或说明为何不能构建）；
-2. `node --check backend/src/main/resources/static/app.js`（改前端时）；
-3. 启动服务后 `GET /api/health` 返回 `code=0`、`db=11`；
-4. 按 [TESTING.md](TESTING.md) 第 7 节做对应模块的手工回归；
-5. 涉及数据库的改动，查实际行验证，不只信接口返回；
-6. 负向用例：越权/重复派发/已发布只读/非法状态流转至少各测一条。
+1. `mvn -B test` 全部通过；
+2. `mvn -B -DskipTests package` 成功（或说明为何不能构建）；
+3. `node --check backend/src/main/resources/static/app.js`（改前端时）；
+4. 启动服务后 `GET /api/health` 返回 `code=0`、`db=13`；
+5. 按 [TESTING.md](TESTING.md) 第 7 节做对应模块的手工回归；
+6. 涉及数据库的改动，查实际行验证，不只信接口返回；
+7. 负向用例：越权/重复派发/已发布只读/非法状态流转至少各测一条。
 
 不要把“代码看起来对”“编译通过”写成“测试通过”。测试结果写进 TESTING.md，带命令/响应/数据证据。
 

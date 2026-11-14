@@ -92,10 +92,10 @@
 尚未具备的工程能力：
 
 - Git 已于 2026-11-14 初始化，当前 `main` 分支；历史从该基线开始，之前改动不可追溯；
-- `backend/src/test` 没有测试源码，Maven 构建使用 `-DskipTests`，没有自动化测试覆盖；
+- `backend/src/test` 已有 9 个测试类、84 个用例，覆盖日期/人名/切块/会议/待办/纪要/AI 任务/文件/跨文件归并；Controller、Mapper、数据库层仍未覆盖；
 - 没有生产级认证/授权、部门数据范围隔离、SSE、说话人分离、结果缓存。
 
-> 最近一次检查（2026-11-14 下午）：`backend/target/meeting-ai-0.0.1-SNAPSHOT.jar` 存在（构建时间约 08:31），但 `localhost:8080` 当前**没有进程监听**，`/api/health` 无法连接。演示前需要重新启动服务。详见 [PROGRESS.md](PROGRESS.md)。
+> 最近一次检查（2026-11-14 21:56）：`backend/target/meeting-ai-0.0.1-SNAPSHOT.jar` 已重新构建，`localhost:8080` 正在监听，`/api/health` 返回 `code=0`、`db=13`。详见 [PROGRESS.md](PROGRESS.md)。
 
 ## 7. 核心业务不变量
 

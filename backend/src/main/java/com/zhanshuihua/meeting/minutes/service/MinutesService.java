@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.zhanshuihua.meeting.ai.dto.BatchSourceFile;
 import com.zhanshuihua.meeting.ai.pipeline.AiMinutesJson;
 import com.zhanshuihua.meeting.ai.pipeline.NormalizedMinutes;
 import com.zhanshuihua.meeting.common.AuditService;
@@ -85,17 +86,33 @@ public class MinutesService {
 
     /** AI 流水线跑完后落草稿，不直接发布 */
     public Long saveAiDraft(Long meetingId, NormalizedMinutes normalized, Long taskId) {
+        return saveAiDraft(meetingId, normalized, taskId, null, null, null);
+    }
+
+    /** 批量生成：额外保存来源文件、跨文件冲突和批次任务号 */
+    public Long saveAiDraft(Long meetingId, NormalizedMinutes normalized, Long taskId,
+                            List<BatchSourceFile> sourceFiles,
+                            List<AiMinutesJson.Conflict> conflicts,
+                            String batchTaskNo) {
         MeetingMinutes m = newMeetingMinutes(meetingId, 1L);
         m.setSource("AI");
         m.setSummary(normalized.getSummary());
+        m.setBatchTaskNo(batchTaskNo);
         try {
             m.setTopics(objectMapper.writeValueAsString(normalized.getTopics()));
             m.setDecisions(objectMapper.writeValueAsString(normalized.getDecisions()));
+            if (sourceFiles != null) {
+                m.setSourceFiles(objectMapper.writeValueAsString(sourceFiles));
+            }
+            if (conflicts != null) {
+                m.setConflicts(objectMapper.writeValueAsString(conflicts));
+            }
         } catch (Exception e) {
             throw new BizException("纪要序列化失败");
         }
         minutesMapper.insert(m);
-        log.info("AI 纪要草稿已落库 minutesId={} meetingId={} taskId={}", m.getId(), meetingId, taskId);
+        log.info("AI 纪要草稿已落库 minutesId={} meetingId={} taskId={} batch={}",
+                m.getId(), meetingId, taskId, batchTaskNo);
         return m.getId();
     }
 
@@ -355,6 +372,19 @@ public class MinutesService {
             ObjectNode row = objectMapper.createObjectNode();
             row.put(requiredField, required);
             row.put(optionalField, optional);
+            // 批量生成的来源标签在人工编辑后仍保留
+            if (item.has("sourceFiles") && item.get("sourceFiles").isArray()) {
+                ArrayNode sources = objectMapper.createArrayNode();
+                for (JsonNode source : item.get("sourceFiles")) {
+                    String name = source.asText("").trim();
+                    if (!name.isEmpty()) {
+                        sources.add(name);
+                    }
+                }
+                if (sources.size() > 0) {
+                    row.set("sourceFiles", sources);
+                }
+            }
             normalized.add(row);
             if (normalized.size() > maxSize) {
                 throw new BizException(label + "最多支持 " + maxSize + " 行");

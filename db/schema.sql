@@ -1,7 +1,7 @@
 -- ============================================================
 -- 企业级智能会议纪要与待办生成系统
 -- 数据库: meeting_ai  |  MySQL 8.4  |  utf8mb4
--- 说明: 9 张核心业务/支撑表 + 2 张工程支撑表
+-- 说明: 10 张核心业务/支撑表 + 3 张工程支撑表（含 ai_batch_item）
 -- ============================================================
 
 CREATE DATABASE IF NOT EXISTS meeting_ai
@@ -78,7 +78,8 @@ CREATE TABLE IF NOT EXISTS meeting (
 
 -- ------------------------------------------------------------
 -- 4.1 会议文件（一场会议可传多个录音/文字稿）
---    category: AUDIO/TEXT    parse_status: UPLOADED/PARSING/SUCCESS/FAILED
+--    category: AUDIO/TEXT
+--    parse_status: UPLOADED/QUEUED/TRANSCRIBING/EXTRACTING/SUCCESS/FAILED
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS meeting_file (
   id            BIGINT       NOT NULL AUTO_INCREMENT,
@@ -90,9 +91,11 @@ CREATE TABLE IF NOT EXISTS meeting_file (
   file_ext      VARCHAR(16)  NOT NULL                 COMMENT '扩展名，小写',
   category      VARCHAR(16)  NOT NULL DEFAULT 'AUDIO' COMMENT 'AUDIO/TEXT',
   tags          VARCHAR(255) NULL                     COMMENT '逗号分隔标签',
-  parse_status  VARCHAR(16)  NOT NULL DEFAULT 'UPLOADED' COMMENT 'UPLOADED/PARSING/SUCCESS/FAILED',
+  parse_status  VARCHAR(16)  NOT NULL DEFAULT 'UPLOADED' COMMENT 'UPLOADED/QUEUED/TRANSCRIBING/EXTRACTING/SUCCESS/FAILED',
   task_no       VARCHAR(64)  NULL                     COMMENT '最近一次 AI 任务号',
   error_msg     VARCHAR(500) NULL                     COMMENT '解析失败原因',
+  content       LONGTEXT     NULL                     COMMENT '该文件的转写/正文，预览与批量生成使用',
+  content_source VARCHAR(16) NULL                     COMMENT 'ASR/MANUAL',
   uploaded_by   BIGINT       NULL                     COMMENT '上传人 user_id',
   created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -130,6 +133,9 @@ CREATE TABLE IF NOT EXISTS meeting_minutes (
   decisions      LONGTEXT     NULL                  COMMENT '决策点 JSON 数组',
   source         VARCHAR(16)  NOT NULL DEFAULT 'MANUAL' COMMENT 'MANUAL/AI',
   confirm_status VARCHAR(16)  NOT NULL DEFAULT 'DRAFT',
+  batch_task_no  VARCHAR(64)  NULL                  COMMENT '批量生成任务号',
+  source_files   LONGTEXT     NULL                  COMMENT '来源文件 JSON 数组（含成功/失败）',
+  conflicts      LONGTEXT     NULL                  COMMENT '跨文件冲突 JSON 数组',
   created_by     BIGINT       NULL,
   published_by   BIGINT       NULL,
   published_at   DATETIME     NULL,
@@ -200,7 +206,7 @@ CREATE TABLE IF NOT EXISTS ai_task (
   biz_type        VARCHAR(20)  NOT NULL DEFAULT 'MEETING_MINUTES',
   biz_id          BIGINT       NOT NULL COMMENT '会议 id',
   status          VARCHAR(24)  NOT NULL DEFAULT 'QUEUED'
-                  COMMENT 'QUEUED/TRANSCRIBING/SEGMENTING/EXTRACTING/MERGING/NORMALIZING/SUCCESS/FAILED',
+                  COMMENT 'QUEUED/TRANSCRIBING/SEGMENTING/EXTRACTING/MERGING/NORMALIZING/SUCCESS/PARTIAL_SUCCESS/FAILED',
   stage           VARCHAR(24)  NULL,
   progress        INT          NOT NULL DEFAULT 0 COMMENT '0~100',
   error_msg       VARCHAR(1000) NULL,
@@ -208,6 +214,10 @@ CREATE TABLE IF NOT EXISTS ai_task (
   transcript_hash VARCHAR(64)  NULL COMMENT '用于结果缓存',
   cost_ms         BIGINT       NULL,
   retry_count     INT          NOT NULL DEFAULT 0,
+  batch_total     INT          NOT NULL DEFAULT 0 COMMENT '批量文件总数，0=单文件任务',
+  batch_succeeded INT          NOT NULL DEFAULT 0 COMMENT '批量成功文件数',
+  batch_failed    INT          NOT NULL DEFAULT 0 COMMENT '批量失败文件数',
+  current_file    VARCHAR(255) NULL COMMENT '当前处理文件',
   created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   started_at      DATETIME     NULL,
   finished_at     DATETIME     NULL,
@@ -217,6 +227,28 @@ CREATE TABLE IF NOT EXISTS ai_task (
   KEY idx_biz (biz_type, biz_id),
   KEY idx_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI任务';
+
+-- ------------------------------------------------------------
+-- 8.1 AI 批量任务明细（一个批次任务下每个文件的独立状态与抽取结果）
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS ai_batch_item (
+  id             BIGINT       NOT NULL AUTO_INCREMENT,
+  batch_task_no  VARCHAR(64)  NOT NULL COMMENT '批次任务号',
+  file_id        BIGINT       NOT NULL COMMENT 'meeting_file.id',
+  file_name      VARCHAR(255) NOT NULL,
+  category       VARCHAR(16)  NOT NULL COMMENT 'AUDIO/TEXT',
+  status         VARCHAR(16)  NOT NULL DEFAULT 'QUEUED' COMMENT 'QUEUED/TRANSCRIBING/EXTRACTING/SUCCESS/FAILED',
+  stage          VARCHAR(24)  NULL,
+  progress       INT          NOT NULL DEFAULT 0,
+  error_msg      VARCHAR(500) NULL,
+  extract_json   LONGTEXT     NULL COMMENT '该文件的结构化抽取结果',
+  created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_batch_file (batch_task_no, file_id),
+  KEY idx_batch (batch_task_no),
+  KEY idx_file (file_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI批量任务明细';
 
 -- ------------------------------------------------------------
 -- 9. AI 中间产物（支持单步重跑：只重跑归并，不必重新转写）

@@ -487,29 +487,34 @@
 
   const FILE_STATUS = {
     UPLOADED: ['待解析', 'gray'],
+    QUEUED: ['排队中', 'gray'],
     PARSING: ['解析中', 'blue'],
+    TRANSCRIBING: ['转写中', 'blue'],
+    EXTRACTING: ['抽取中', 'blue'],
     SUCCESS: ['已解析', 'green'],
     FAILED: ['失败', 'red']
   };
+
+  const FILE_RUNNING = new Set(['QUEUED', 'PARSING', 'TRANSCRIBING', 'EXTRACTING']);
 
   function renderFilesCard(meeting, files) {
     const rows = (files || []).map((f) => {
       const st = FILE_STATUS[f.parseStatus] || [f.parseStatus || '—', 'gray'];
       const tags = (f.tags || []).map((t) => `<span class="file-tag">${esc(t)}</span>`).join('');
-      const parsing = f.parseStatus === 'PARSING';
-      return `<tr>
+      const running = FILE_RUNNING.has(f.parseStatus);
+      return `<tr data-file-row="${f.id}">
         <td><input type="checkbox" data-file-id="${f.id}"></td>
         <td>
           <div class="content"><button class="file-link" data-act="preview-file" data-id="${f.id}" title="预览${f.category === 'TEXT' ? '文字稿' : '录音和对应文字稿'}">${esc(f.originalName)}</button></div>
           <div class="sub">${f.category === 'TEXT' ? '文字稿' : '录音'} · ${esc(f.uploadedByName || '—')} · ${fmt(f.createdAt)}</div>
           <div class="file-tags">${tags}</div>
-          ${f.errorMsg ? `<div class="file-error">${esc(f.errorMsg)}</div>` : ''}
+          ${f.errorMsg ? `<div class="file-error" data-file-error="${f.id}">${esc(f.errorMsg)}</div>` : ''}
         </td>
         <td>${esc(f.fileSizeText || '—')}</td>
-        <td><span class="pill ${st[1]}">${st[0]}</span></td>
+        <td><span class="pill ${st[1]}" data-file-status="${f.id}">${st[0]}</span></td>
         <td class="file-actions">
           <button class="btn sm ghost" data-act="preview-file" data-id="${f.id}">预览</button>
-          <button class="btn sm ${parsing ? '' : 'primary'}" data-act="parse-file" data-id="${f.id}" ${parsing ? 'disabled' : ''}>
+          <button class="btn sm ${running ? '' : 'primary'}" data-act="parse-file" data-id="${f.id}" ${running ? 'disabled' : ''}>
             ${f.parseStatus === 'SUCCESS' ? '重新解析' : '解析'}
           </button>
           <button class="btn sm ghost" data-act="edit-file-tags" data-id="${f.id}">标签</button>
@@ -526,6 +531,7 @@
       <div class="card-head">
         <h3>会议文件 <span class="muted">${(files || []).length} 个</span></h3>
         <div class="head-actions">
+          <button class="btn sm primary" data-act="batch-parse-files">批量生成纪要</button>
           <button class="btn sm" data-act="upload-files">+ 上传文件</button>
           <button class="btn sm ghost" data-act="batch-delete-files">删除选中</button>
         </div>
@@ -535,16 +541,30 @@
         <input id="fileSearch" class="search-input" placeholder="搜索文件名，回车确认" value="${esc(state.fileFilter.keyword)}">
       </div>
       ${rows ? `<div class="table-card" style="padding:0"><table>
-        <thead><tr><th></th><th>文件</th><th>大小</th><th>解析状态</th><th>操作</th></tr></thead>
+        <thead><tr><th><input type="checkbox" id="fileSelectAll" title="全选"></th><th>文件</th><th>大小</th><th>解析状态</th><th>操作</th></tr></thead>
         <tbody>${rows}</tbody></table></div>`
-        : '<div class="empty">还没有文件。上传录音或 txt 文字稿后，点「解析」生成纪要。</div>'}
+        : '<div class="empty">还没有文件。上传录音或 txt 文字稿后，可勾选多个文件点「批量生成纪要」。</div>'}
       <div class="upload-progress" id="uploadProgress" style="display:none">
         <div class="row"><b id="uploadText">0%</b><span class="muted">正在上传…</span></div>
         <div class="bar"><i id="uploadBar"></i></div>
       </div>
       <input type="file" id="fileInputMulti" accept=".mp3,.m4a,.wav,.aac,.amr,.txt" multiple hidden>
-      <div class="hint-line">支持录音和 txt 文字稿，可多选；会议结束后上传会自动解析第一个文件。</div>
+      <div class="hint-line">支持录音和 txt 文字稿，可多选；勾选文件后点「批量生成纪要」会生成一份统一纪要草稿。</div>
     </div>`;
+  }
+
+  function bindFileSelection() {
+    const selectAll = $('#fileSelectAll');
+    const boxes = $$('#fileCard input[data-file-id]');
+    if (!selectAll) return;
+    const refresh = () => {
+      selectAll.checked = boxes.length > 0 && boxes.every((b) => b.checked);
+    };
+    selectAll.onchange = () => {
+      boxes.forEach((b) => { b.checked = selectAll.checked; });
+    };
+    boxes.forEach((b) => { b.onchange = refresh; });
+    refresh();
   }
 
   function bindFileInput() {
@@ -565,10 +585,13 @@
       showUploadProgress(0);
       const r = await uploadFiles(meeting.id, files);
       toast('已上传 ' + r.count + ' 个文件');
-      const autoParse = ['FINISHED', 'MINUTES_PENDING'].includes(meeting.status);
+      const autoParse = ['FINISHED', 'MINUTES_PENDING'].includes(meeting.status)
+        && r.ids && r.ids.length === 1;
       await openMeeting(meeting.id);
       if (autoParse && r.ids && r.ids.length) {
         await doParseFile(r.ids[0], true);
+      } else if (r.ids && r.ids.length > 1) {
+        toast('请勾选文件后点「批量生成纪要」，一次生成统一纪要');
       } else {
         toast('文件已就绪；结束会议后可点「解析」生成纪要');
       }
@@ -692,6 +715,77 @@
     }
   }
 
+  /* ================= 批量生成纪要 ================= */
+
+  function selectedFileIds() {
+    return $$('#fileCard input[data-file-id]:checked').map((x) => Number(x.dataset.fileId));
+  }
+
+  async function openBatchParseModal() {
+    if (!state.meeting) return;
+    const ids = selectedFileIds();
+    if (!ids.length) {
+      toast('请先勾选要生成纪要的文件');
+      return;
+    }
+    let data;
+    try {
+      data = await api('/api/file/batch-precheck?meetingId=' + state.meeting.id
+        + '&operatorId=' + user.id + '&fileIds=' + ids.join(','));
+    } catch (e) {
+      toast(friendlyError(e), 'err');
+      return;
+    }
+    modal('批量生成纪要', renderBatchPrecheckHtml(data), async () => {
+      if (!data.canStart) {
+        throw new Error(data.blockReason || '当前条件不满足，无法开始');
+      }
+      const eligibleIds = (data.eligibleFiles || []).map((f) => f.id);
+      const task = await api('/api/file/batch-parse?meetingId=' + state.meeting.id
+        + '&operatorId=' + user.id, { method: 'POST', body: { fileIds: eligibleIds } });
+      trackTask(task, state.meeting ? state.meeting.title : '');
+      toast('已创建批量生成任务，可在右下角查看进度');
+    }, '开始生成');
+    if (!data.canStart) {
+      const ok = $('#mOk');
+      if (ok) ok.disabled = true;
+    }
+  }
+
+  function renderBatchPrecheckHtml(data) {
+    const eligible = data.eligibleFiles || [];
+    const unavailable = data.unavailableFiles || [];
+    const warnings = data.warnings || [];
+    const eligibleHtml = eligible.length ? eligible.map((f) => `
+      <div class="batch-file">
+        <span class="batch-file-name">${esc(f.originalName)}</span>
+        <span class="batch-file-meta">${f.category === 'TEXT' ? '文字稿' : '录音'}
+          · ${esc(f.fileSizeText || '—')}${f.durationText && f.durationText !== '—' ? ' · ' + esc(f.durationText) : ''}</span>
+      </div>`).join('') : '<div class="batch-empty">没有可用文件</div>';
+    const unavailableHtml = unavailable.length ? `
+      <div class="batch-list-title">不可用文件 <span class="muted">${unavailable.length} 个</span></div>
+      <div class="batch-file-list">${unavailable.map((f) => `
+        <div class="batch-file disabled">
+          <span class="batch-file-name">${esc(f.originalName)}</span>
+          <span class="batch-reason">${esc(f.reason)}</span>
+        </div>`).join('')}
+      </div>` : '';
+    return `
+      <div class="batch-summary">
+        <div><b>${data.totalSelected}</b><span>文件</span></div>
+        <div><b>${esc(data.totalSizeText || '—')}</b><span>总大小</span></div>
+        <div><b>${esc(data.audioDurationText || '—')}</b><span>音频时长</span></div>
+        <div><b>${esc(data.estimatedText || '—')}</b><span>预计耗时</span></div>
+      </div>
+      ${data.canStart ? '' : `<div class="batch-block">${esc(data.blockReason || '当前条件不满足，无法开始')}</div>`}
+      ${warnings.length ? `<div class="batch-warnings">${warnings.map((w) => `<div>提示：${esc(w)}</div>`).join('')}</div>` : ''}
+      <div class="batch-list-title">将纳入本次纪要 <span class="muted">${eligible.length} 个</span></div>
+      <div class="batch-file-list">${eligibleHtml}</div>
+      ${unavailableHtml}
+      <div class="hint-line">不可用文件会自动跳过；生成期间可切换到其他页面，任务不会中断；完成后会生成一份统一纪要草稿，再人工确认发布。</div>
+    `;
+  }
+
   async function openFileTagsModal(id) {
     const f = (state.meetingFiles || []).find((x) => Number(x.id) === Number(id));
     if (!f) return;
@@ -772,6 +866,7 @@
       };
     }
     bindFileInput();
+    bindFileSelection();
   }
 
   function canEditMeeting(m) {
@@ -860,19 +955,50 @@
     return html;
   }
 
+  function sourceTagHtml(item) {
+    const list = Array.isArray(item.sourceFiles) ? item.sourceFiles.filter(Boolean) : [];
+    if (!list.length) return '';
+    return `<span class="source-tag">${esc(list.join(' / '))}</span>`;
+  }
+
   function minutesContentHtml(minutes) {
     const topics = parseList(minutes.topics);
     const decisions = parseList(minutes.decisions);
+    const sourceFiles = parseList(minutes.sourceFiles);
+    const conflicts = parseList(minutes.conflicts);
+    const missing = sourceFiles.filter((f) => f.status === 'FAILED');
+    const sourceBlock = sourceFiles.length ? `
+      <div class="minutes-block source-block">
+        <div class="block-label">来源文件 <span class="muted">${sourceFiles.length} 个</span></div>
+        <div class="source-chips">
+          ${sourceFiles.map((f) => `<span class="source-chip ${f.status === 'FAILED' ? 'missing' : ''}"
+            title="${f.category === 'TEXT' ? '文字稿' : '录音'}">${esc(f.fileName || '')}</span>`).join('')}
+        </div>
+        ${missing.length ? `<div class="missing-hint">以下文件解析失败，未纳入本次纪要：${missing.map((f) => esc(f.fileName || '')).join('、')}</div>` : ''}
+      </div>` : '';
+    const conflictBlock = conflicts.length ? `
+      <div class="minutes-block conflict-block">
+        <div class="block-label">冲突待确认 <span class="pill amber">${conflicts.length}</span></div>
+        <div class="conflict-list">
+          ${conflicts.map((c) => `<div class="conflict-item">
+            <b>${esc(c.topic || '同一事项存在不同说法')}</b>
+            <div class="conflict-side"><span>${esc(c.statementA || '')}</span><em>${esc(c.sourceA || '')}</em></div>
+            <div class="conflict-side"><span>${esc(c.statementB || '')}</span><em>${esc(c.sourceB || '')}</em></div>
+          </div>`).join('')}
+        </div>
+      </div>` : '';
     return `
+      ${sourceBlock}
       <div class="summary-text">${esc(minutes.summary || '（无摘要）')}</div>
       ${topics.length ? `<div class="minutes-block">
         <div class="block-label">议题与结论</div>
-        <ul class="list">${topics.map((t) => `<li><b>${esc(t.title || '')}</b><div>${esc(t.conclusion || '')}</div></li>`).join('')}</ul>
+        <ul class="list">${topics.map((t) => `<li><b>${esc(t.title || '')}</b>${sourceTagHtml(t)}<div>${esc(t.conclusion || '')}</div></li>`).join('')}</ul>
       </div>` : ''}
       ${decisions.length ? `<div class="minutes-block">
         <div class="block-label">决策点与依据</div>
-        <ul class="list">${decisions.map((d) => `<li>${esc(d.content || '')}${d.quote ? `<div class="q">依据：${esc(d.quote)}</div>` : ''}</li>`).join('')}</ul>
-      </div>` : ''}`;
+        <ul class="list">${decisions.map((d) => `<li>${esc(d.content || '')}${sourceTagHtml(d)}${d.quote ? `<div class="q">依据：${esc(d.quote)}</div>` : ''}</li>`).join('')}</ul>
+      </div>` : ''}
+      ${conflictBlock}`;
   }
 
   function renderMinutes(minutes, versions = []) {
@@ -901,6 +1027,7 @@
           <h3>会议纪要 <span class="muted">v${minutes.version}</span></h3>
           <div>
             ${minutes.source === 'AI' ? '<span class="pill purple">AI 生成</span>' : '<span class="pill gray">手动</span>'}
+            ${minutes.batchTaskNo ? '<span class="pill blue">批量生成</span>' : ''}
             ${minutes.confirmStatus === 'PUBLISHED' ? '<span class="pill green">已发布</span>' : '<span class="pill amber">草稿待确认</span>'}
           </div>
         </div>
@@ -1147,10 +1274,16 @@
       progress: task.progress != null ? task.progress : (item.progress || 0),
       errorMsg: task.errorMsg != null ? task.errorMsg : item.errorMsg,
       costMs: task.costMs != null ? task.costMs : item.costMs,
+      batchTotal: task.batchTotal != null ? task.batchTotal : (item.batchTotal || 0),
+      batchSucceeded: task.batchSucceeded != null ? task.batchSucceeded : (item.batchSucceeded || 0),
+      batchFailed: task.batchFailed != null ? task.batchFailed : (item.batchFailed || 0),
+      currentFile: task.currentFile != null ? task.currentFile : (item.currentFile || ''),
+      items: task.items || item.items || null,
       failures: 0
     });
     if (!isAiRunning(item.status)) scheduleTaskDismiss(item);
     renderTaskDock();
+    syncFileCard(item);
     syncDetailProgress(item);
     ensureTaskPoller();
     return item;
@@ -1187,9 +1320,15 @@
         t.progress = data.progress == null ? 0 : data.progress;
         t.errorMsg = data.errorMsg;
         t.costMs = data.costMs;
+        t.batchTotal = data.batchTotal == null ? t.batchTotal : data.batchTotal;
+        t.batchSucceeded = data.batchSucceeded == null ? t.batchSucceeded : data.batchSucceeded;
+        t.batchFailed = data.batchFailed == null ? t.batchFailed : data.batchFailed;
+        t.currentFile = data.currentFile == null ? t.currentFile : data.currentFile;
+        t.items = data.items || t.items;
         if (data.meetingTitle) t.meetingTitle = data.meetingTitle;
         changed = true;
         if (!isAiRunning(t.status)) onTaskSettled(t, previous);
+        syncFileCard(t);
         syncDetailProgress(t);
       } catch (e) {
         // 单次网络抖动不终止轮询；连续失败才判定失联，避免无限重试
@@ -1212,7 +1351,11 @@
   function onTaskSettled(t, previous) {
     if (previous === t.status) return;
     if (t.status === 'SUCCESS') {
-      toast('「' + taskTitle(t) + '」解析完成');
+      toast(t.batchTotal > 0
+        ? '「' + taskTitle(t) + '」批量生成完成'
+        : '「' + taskTitle(t) + '」解析完成');
+    } else if (t.status === 'PARTIAL_SUCCESS') {
+      toast('「' + taskTitle(t) + '」部分完成：' + (t.batchFailed || 0) + ' 个文件失败，已生成草稿');
     } else if (t.status === 'FAILED') {
       toast('「' + taskTitle(t) + '」解析失败：' + String(t.errorMsg || '未知错误').slice(0, 80), 'err');
     }
@@ -1250,14 +1393,57 @@
     if (!isCurrentMeeting(t.meetingId)) return;
     const box = $('#aiProgress');
     if (!box) return;
+    const batchHint = t.batchTotal > 0
+      ? '批量：' + (t.batchSucceeded || 0) + '/' + t.batchTotal + ' 完成'
+        + (t.batchFailed ? '，' + t.batchFailed + ' 个失败' : '')
+        + (t.currentFile ? ' · 当前 ' + t.currentFile : '')
+      : '';
     if (isAiRunning(t.status)) {
       showAiProgress(t.progress || 0, t.stage || t.status,
-        '状态：' + t.status + (t.costMs ? ' · 已耗时 ' + (t.costMs / 1000).toFixed(1) + 's' : ''));
+        batchHint || ('状态：' + t.status + (t.costMs ? ' · 已耗时 ' + (t.costMs / 1000).toFixed(1) + 's' : '')));
     } else if (t.status === 'SUCCESS') {
-      showAiProgress(100, 'DONE', '生成完成，纪要草稿已更新');
+      showAiProgress(100, 'DONE', batchHint ? batchHint + ' · 已生成统一纪要草稿' : '生成完成，纪要草稿已更新');
+    } else if (t.status === 'PARTIAL_SUCCESS') {
+      showAiProgress(t.progress || 100, 'FAILED',
+        batchHint + ' · 缺失文件未纳入，请在纪要草稿中核对');
     } else if (t.status === 'FAILED') {
       showAiProgress(t.progress || 0, 'FAILED', '失败：' + (t.errorMsg || '未知错误'));
     }
+  }
+
+  /** 批量任务轮询时，用文件级状态实时更新会议详情的文件卡片 */
+  function syncFileCard(t) {
+    if (!isCurrentMeeting(t.meetingId) || !Array.isArray(t.items)) return;
+    if (!$('#fileCard')) return;
+    t.items.forEach((item) => {
+      const row = $('#fileCard [data-file-row="' + item.fileId + '"]');
+      if (!row) return;
+      const pill = $('[data-file-status="' + item.fileId + '"]', row);
+      const st = FILE_STATUS[item.status] || [item.status || '—', 'gray'];
+      if (pill) {
+        pill.className = 'pill ' + st[1];
+        pill.textContent = st[0];
+      }
+      let err = $('[data-file-error="' + item.fileId + '"]', row);
+      if (item.errorMsg) {
+        if (!err) {
+          err = document.createElement('div');
+          err.className = 'file-error';
+          err.dataset.fileError = item.fileId;
+          const cell = row.children[1];
+          if (cell) cell.appendChild(err);
+        }
+        err.textContent = item.errorMsg;
+      } else if (err) {
+        err.remove();
+      }
+      const parseBtn = $('[data-act="parse-file"]', row);
+      if (parseBtn) {
+        const running = FILE_RUNNING.has(item.status);
+        parseBtn.disabled = running;
+        parseBtn.classList.toggle('primary', !running);
+      }
+    });
   }
 
   function renderTaskDock() {
@@ -1271,20 +1457,39 @@
     }
     dock.innerHTML = items.map((t) => {
       const running = isAiRunning(t.status);
-      const percent = t.status === 'SUCCESS' ? 100 : Math.min(100, t.progress || 0);
+      const partial = t.status === 'PARTIAL_SUCCESS';
+      const percent = (t.status === 'SUCCESS' || partial) ? 100 : Math.min(100, t.progress || 0);
       const stageText = t.stage ? (STAGES[t.stage] || t.stage) : (STAGES[t.status] || t.status);
-      const cls = t.status === 'SUCCESS' ? 'ok' : (t.status === 'FAILED' ? 'bad' : 'run');
+      const cls = t.status === 'SUCCESS' ? 'ok' : (t.status === 'FAILED' ? 'bad' : (partial ? 'warn' : 'run'));
+      let meta;
+      if (running) {
+        if (t.batchTotal > 0) {
+          const done = (t.batchSucceeded || 0) + (t.batchFailed || 0);
+          meta = esc(stageText) + ' · ' + done + '/' + t.batchTotal + ' 文件';
+          if (t.currentFile) meta += ' · ' + esc(t.currentFile);
+          meta += ' · ' + percent + '%';
+        } else {
+          meta = esc(stageText) + ' · ' + percent + '%';
+        }
+      } else if (t.status === 'SUCCESS') {
+        meta = t.batchTotal > 0
+          ? '批量完成 ' + t.batchSucceeded + '/' + t.batchTotal + ' 个文件，点击查看结果'
+          : '解析完成，点击查看结果';
+      } else if (partial) {
+        meta = '部分完成 ' + t.batchSucceeded + '/' + t.batchTotal + '，' + t.batchFailed + ' 个文件失败';
+      } else {
+        meta = '解析失败';
+      }
       return `<div class="task-card ${cls}" data-act="task-open" data-task="${esc(t.taskNo)}" title="点击查看任务所属会议">
         <div class="task-head">
           <span class="task-dot"></span>
           <b>${esc(taskTitle(t))}</b>
           ${running ? '' : `<button class="task-close" data-act="task-dismiss" data-task="${esc(t.taskNo)}" title="关闭">×</button>`}
         </div>
-        <div class="task-meta">${running
-          ? esc(stageText) + ' · ' + percent + '%'
-          : (t.status === 'SUCCESS' ? '解析完成，点击查看结果' : '解析失败')}</div>
+        <div class="task-meta">${meta}</div>
         <div class="task-bar"><i style="width:${Math.max(2, percent)}%"></i></div>
-        ${t.status === 'FAILED' ? `<div class="task-error">${esc(String(t.errorMsg || '未知错误').slice(0, 70))}</div>` : ''}
+        ${(t.status === 'FAILED' || partial) && t.errorMsg
+          ? `<div class="task-error">${esc(String(t.errorMsg).slice(0, 70))}</div>` : ''}
       </div>`;
     }).join('');
     dock.classList.add('show');
@@ -1384,6 +1589,7 @@
           <textarea class="row-conclusion" placeholder="例如：优先修复验证码接口">${esc(t.conclusion || '')}</textarea>
         </div>
       </div>
+      <input type="hidden" class="row-source-files" value="${esc(JSON.stringify(t.sourceFiles || []))}">
     </div>`;
   }
 
@@ -1403,6 +1609,7 @@
           <textarea class="row-quote" placeholder="例如：会上明确不使用 Session">${esc(d.quote || '')}</textarea>
         </div>
       </div>
+      <input type="hidden" class="row-source-files" value="${esc(JSON.stringify(d.sourceFiles || []))}">
     </div>`;
   }
 
@@ -1495,10 +1702,24 @@
   }
 
   function collectEditorRows(listId, requiredField, optionalField, label) {
-    const rows = $$('#' + listId + ' .editor-row').map((row) => ({
-      [requiredField]: $(`.row-${requiredField}`, row).value.trim(),
-      [optionalField]: $(`.row-${optionalField}`, row).value.trim()
-    }));
+    const rows = $$('#' + listId + ' .editor-row').map((row) => {
+      const item = {
+        [requiredField]: $(`.row-${requiredField}`, row).value.trim(),
+        [optionalField]: $(`.row-${optionalField}`, row).value.trim()
+      };
+      const sourceEl = $('.row-source-files', row);
+      if (sourceEl) {
+        try {
+          const sources = JSON.parse(sourceEl.value || '[]');
+          if (Array.isArray(sources) && sources.filter(Boolean).length) {
+            item.sourceFiles = sources.filter(Boolean);
+          }
+        } catch (e) {
+          /* 来源解析失败不影响编辑 */
+        }
+      }
+      return item;
+    });
     const filled = rows.filter((r) => r[requiredField] || r[optionalField]);
     filled.forEach((r) => {
       if (!r[requiredField]) throw new Error(label + '中有一行缺少必填内容');
@@ -2250,6 +2471,9 @@
         case 'parse-file':
           await doParseFile(id, false);
           break;
+        case 'batch-parse-files':
+          await openBatchParseModal();
+          break;
         case 'preview-file':
           await previewFile(id);
           break;
@@ -2279,13 +2503,18 @@
         case 'gen-ai':
           await startAi(id);
           break;
-        case 'publish-minutes':
-          confirmDanger('发布纪要', '发布后会通知参会人，且该版本只读；如需调整只能新建版本。确认发布？', async () => {
+        case 'publish-minutes': {
+          const conflictCount = state.minutes ? parseList(state.minutes.conflicts).length : 0;
+          const publishMsg = '发布后会通知参会人，且该版本只读；如需调整只能新建版本。'
+            + (conflictCount ? `当前还有 ${conflictCount} 条冲突待确认，建议先核对。` : '')
+            + '确认发布？';
+          confirmDanger('发布纪要', publishMsg, async () => {
             await api('/api/minutes/' + id + '/publish?userId=' + user.id, { method: 'POST' });
             toast('纪要已发布，参会人已收到通知');
             await openMeeting(state.meeting.id);
           }, '确认发布');
           break;
+        }
         case 'edit-minutes':
           openMinutesModal('edit');
           break;

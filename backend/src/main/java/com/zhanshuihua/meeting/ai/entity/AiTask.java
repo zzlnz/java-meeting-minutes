@@ -27,6 +27,11 @@ public class AiTask {
     private String transcriptHash;
     private Long costMs;
     private Integer retryCount;
+    /** 批量文件总数；0 表示单文件任务 */
+    private Integer batchTotal;
+    private Integer batchSucceeded;
+    private Integer batchFailed;
+    private String currentFile;
     private LocalDateTime createdAt;
     private LocalDateTime startedAt;
     private LocalDateTime finishedAt;
