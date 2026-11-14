@@ -27,6 +27,9 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class MinutesPipeline {
 
+    /** 与手动纪要保持一致，避免长会摘要被截成 300 字 */
+    private static final int MAX_SUMMARY_LENGTH = 2000;
+
     private final LlmClient llmClient;
     private final AiProperties props;
     private final TextChunker chunker;
@@ -89,8 +92,8 @@ public class MinutesPipeline {
         NormalizedMinutes out = new NormalizedMinutes();
 
         String summary = merged.getSummary() == null ? "" : merged.getSummary().trim();
-        if (summary.length() > 300) {
-            summary = summary.substring(0, 300);
+        if (summary.length() > MAX_SUMMARY_LENGTH) {
+            summary = summary.substring(0, MAX_SUMMARY_LENGTH);
         }
         if (summary.isEmpty() && !merged.getTopics().isEmpty()) {
             summary = merged.getTopics().stream()
@@ -166,7 +169,7 @@ public class MinutesPipeline {
             todos.addAll(part.getTodos());
         }
         String s = summary.toString().trim();
-        merged.setSummary(s.length() > 300 ? s.substring(0, 300) : s);
+        merged.setSummary(s.length() > MAX_SUMMARY_LENGTH ? s.substring(0, MAX_SUMMARY_LENGTH) : s);
         merged.setTopics(dedupeTopics(topics));
         merged.setDecisions(dedupeDecisions(decisions));
         merged.setTodos(todos);

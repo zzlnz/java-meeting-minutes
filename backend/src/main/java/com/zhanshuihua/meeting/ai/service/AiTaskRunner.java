@@ -9,6 +9,8 @@ import com.zhanshuihua.meeting.ai.pipeline.NormalizedMinutes;
 import com.zhanshuihua.meeting.ai.pipeline.TranscriptCorrector;
 import com.zhanshuihua.meeting.ai.pipeline.UserRef;
 import com.zhanshuihua.meeting.common.BizException;
+import com.zhanshuihua.meeting.file.entity.MeetingFile;
+import com.zhanshuihua.meeting.file.mapper.MeetingFileMapper;
 import com.zhanshuihua.meeting.meeting.entity.Meeting;
 import com.zhanshuihua.meeting.meeting.service.MeetingService;
 import com.zhanshuihua.meeting.minutes.service.MinutesService;
@@ -45,6 +47,7 @@ public class AiTaskRunner {
     private final TranscriptCorrector corrector;
     private final AiTraceService traceService;
     private final SysUserMapper userMapper;
+    private final MeetingFileMapper fileMapper;
 
     @Async("aiExecutor")
     public void run(Long taskId) {
@@ -125,6 +128,7 @@ public class AiTaskRunner {
             t.setCostMs(System.currentTimeMillis() - start);
             t.setFinishedAt(LocalDateTime.now());
             taskMapper.updateById(t);
+            markFileStatus(t.getTaskNo(), "SUCCESS", null);
             log.info("AI 任务成功 taskNo={} cost={}ms minutes={} todos={}",
                     t.getTaskNo(), t.getCostMs(), minutesId, todoCount);
         } catch (Exception e) {
@@ -135,7 +139,25 @@ public class AiTaskRunner {
             t.setCostMs(System.currentTimeMillis() - start);
             t.setFinishedAt(LocalDateTime.now());
             taskMapper.updateById(t);
+            markFileStatus(t.getTaskNo(), "FAILED", msg.length() > 500 ? msg.substring(0, 500) : msg);
         }
+    }
+
+    /** 解析完成后同步 meeting_file 的解析状态 */
+    private void markFileStatus(String taskNo, String status, String errorMsg) {
+        if (!StringUtils.hasText(taskNo)) {
+            return;
+        }
+        MeetingFile f = fileMapper.selectOne(com.baomidou.mybatisplus.core.toolkit.Wrappers
+                .<MeetingFile>lambdaQuery()
+                .eq(MeetingFile::getTaskNo, taskNo)
+                .last("LIMIT 1"));
+        if (f == null) {
+            return;
+        }
+        f.setParseStatus(status);
+        f.setErrorMsg(errorMsg);
+        fileMapper.updateById(f);
     }
 
     private List<UserRef> buildWhitelist(Meeting meeting) {

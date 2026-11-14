@@ -190,6 +190,14 @@
 - 影响：未结束会议可以先上传、先出纪要草稿，但会议状态不变；发布纪要要求会议已 `FINISHED`（或已发布后新建版本）。
 - 放弃方案：上传即视为结束（`end_time` 为空，破坏状态机与演示语义）。
 
+### D-024 会议文件独立建表，启动时幂等自检
+
+- 背景：`meeting` 只有单个 `audio_path/audio_name/audio_size`，无法支持多文件、标签、检索、批量删除。
+- 决策：新增 `meeting_file` 表（不改现有字段）；文件状态 `UPLOADED/PARSING/SUCCESS/FAILED`；删除为物理删除（记录 + 磁盘）；标签用逗号分隔字符串，上限 5 个。
+- 兼容：上传/解析时同步 `meeting.audio_path/transcript`，既有 AI 生成入口保持可用；`meeting_file.task_no` 关联 `ai_task`，完成后回写状态。
+- 部署：`MeetingFileSchemaInitializer` 在启动后执行 `classpath:db/meeting_file.sql`（IF NOT EXISTS），失败只告警，不阻塞启动；同时保留 `db/migration_meeting_file.sql` 供手动执行。
+- 限制：标签检索用 `LIKE`，会议文件数量不大时可接受；不做全文检索。
+
 ## 3. 已知限制（不属于“决策”，但不能忘）
 
 | 限制 | 事实 | 影响 |

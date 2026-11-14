@@ -50,7 +50,9 @@
     filterDept: null,
     todoTab: null,
     todoSummary: {},
-    meetingFilter: { status: '', keyword: '' }
+    meetingFilter: { status: '', keyword: '' },
+    meetingFiles: [],
+    fileFilter: { category: '', keyword: '' }
   };
 
   const $ = (sel, el = document) => el.querySelector(sel);
@@ -440,12 +442,17 @@
       const minutes = await api('/api/minutes/meeting/' + id + '/latest').catch(() => null);
       const versions = await api('/api/minutes/meeting/' + id + '/versions').catch(() => []);
       const todos = (await api('/api/todo/page?page=1&size=100&meetingId=' + id)).records || [];
+      let fileUrl = '/api/file/page?page=1&size=100&meetingId=' + id;
+      if (state.fileFilter.category) fileUrl += '&category=' + encodeURIComponent(state.fileFilter.category);
+      if (state.fileFilter.keyword) fileUrl += '&keyword=' + encodeURIComponent(state.fileFilter.keyword);
+      const files = (await api(fileUrl).catch(() => ({ records: [] }))).records || [];
       state.view = 'detail';
       state.meeting = m;
       state.minutes = minutes;
       state.minutesVersions = versions || [];
+      state.meetingFiles = files;
       location.hash = '#meeting/' + id;
-      renderDetail(m, minutes, todos, state.minutesVersions);
+      renderDetail(m, minutes, todos, state.minutesVersions, files);
       if (m.hasTranscript) loadTranscript(m.id);
       restoreAiProgress(m.id);
     } catch (e) {
@@ -453,7 +460,175 @@
     }
   }
 
-  function renderDetail(m, minutes, todos, versions = []) {
+  const FILE_STATUS = {
+    UPLOADED: ['待解析', 'gray'],
+    PARSING: ['解析中', 'blue'],
+    SUCCESS: ['已解析', 'green'],
+    FAILED: ['失败', 'red']
+  };
+
+  function renderFilesCard(meeting, files) {
+    const rows = (files || []).map((f) => {
+      const st = FILE_STATUS[f.parseStatus] || [f.parseStatus || '—', 'gray'];
+      const tags = (f.tags || []).map((t) => `<span class="file-tag">${esc(t)}</span>`).join('');
+      const parsing = f.parseStatus === 'PARSING';
+      return `<tr>
+        <td><input type="checkbox" data-file-id="${f.id}"></td>
+        <td>
+          <div class="content">${esc(f.originalName)}</div>
+          <div class="sub">${f.category === 'TEXT' ? '文字稿' : '录音'} · ${esc(f.uploadedByName || '—')} · ${fmt(f.createdAt)}</div>
+          <div class="file-tags">${tags}</div>
+          ${f.errorMsg ? `<div class="file-error">${esc(f.errorMsg)}</div>` : ''}
+        </td>
+        <td>${esc(f.fileSizeText || '—')}</td>
+        <td><span class="pill ${st[1]}">${st[0]}</span></td>
+        <td class="file-actions">
+          <button class="btn sm ${parsing ? '' : 'primary'}" data-act="parse-file" data-id="${f.id}" ${parsing ? 'disabled' : ''}>
+            ${f.parseStatus === 'SUCCESS' ? '重新解析' : '解析'}
+          </button>
+          <button class="btn sm ghost" data-act="edit-file-tags" data-id="${f.id}">标签</button>
+          <button class="btn sm danger" data-act="delete-file" data-id="${f.id}">删除</button>
+        </td>
+      </tr>`;
+    }).join('');
+
+    const chips = [['', '全部'], ['AUDIO', '录音'], ['TEXT', '文字稿']]
+      .map(([v, l]) => `<button class="chip${state.fileFilter.category === v ? ' active' : ''}" data-act="file-filter" data-category="${v}">${l}</button>`)
+      .join('');
+
+    return `<div class="card file-card" id="fileCard">
+      <div class="card-head">
+        <h3>会议文件 <span class="muted">${(files || []).length} 个</span></h3>
+        <div class="head-actions">
+          <button class="btn sm" data-act="upload-files">+ 上传文件</button>
+          <button class="btn sm ghost" data-act="batch-delete-files">删除选中</button>
+        </div>
+      </div>
+      <div class="filter-bar">
+        <div class="chips">${chips}</div>
+        <input id="fileSearch" class="search-input" placeholder="搜索文件名，回车确认" value="${esc(state.fileFilter.keyword)}">
+      </div>
+      ${rows ? `<div class="table-card" style="padding:0"><table>
+        <thead><tr><th></th><th>文件</th><th>大小</th><th>解析状态</th><th>操作</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>`
+        : '<div class="empty">还没有文件。上传录音或 txt 文字稿后，点「解析」生成纪要。</div>'}
+      <div class="upload-progress" id="uploadProgress" style="display:none">
+        <div class="row"><b id="uploadText">0%</b><span class="muted">正在上传…</span></div>
+        <div class="bar"><i id="uploadBar"></i></div>
+      </div>
+      <input type="file" id="fileInputMulti" accept=".mp3,.m4a,.wav,.aac,.amr,.txt" multiple hidden>
+      <div class="hint-line">支持录音和 txt 文字稿，可多选；会议结束后上传会自动解析第一个文件。</div>
+    </div>`;
+  }
+
+  function bindFileInput() {
+    const input = $('#fileInputMulti');
+    if (!input) return;
+    input.onchange = async () => {
+      const picked = Array.from(input.files || []);
+      if (!picked.length) return;
+      await doUploadFiles(picked);
+      input.value = '';
+    };
+  }
+
+  async function doUploadFiles(files) {
+    const meeting = state.meeting;
+    if (!meeting) return;
+    try {
+      showUploadProgress(0);
+      const r = await uploadFiles(meeting.id, files);
+      toast('已上传 ' + r.count + ' 个文件');
+      const autoParse = ['FINISHED', 'MINUTES_PENDING'].includes(meeting.status);
+      await openMeeting(meeting.id);
+      if (autoParse && r.ids && r.ids.length) {
+        await doParseFile(r.ids[0], true);
+      } else {
+        toast('文件已就绪；结束会议后可点「解析」生成纪要');
+      }
+    } catch (e) {
+      toast(friendlyError(e), 'err');
+      showUploadRetry(files);
+    }
+  }
+
+  function uploadFiles(meetingId, files) {
+    return new Promise((resolve, reject) => {
+      const fd = new FormData();
+      files.forEach((f) => fd.append('files', f));
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/file/upload?meetingId=' + meetingId + '&uploadedBy=' + user.id);
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+          showUploadProgress(Math.round(e.loaded * 100 / e.total));
+        }
+      };
+      xhr.onload = () => {
+        try {
+          const json = JSON.parse(xhr.responseText);
+          if (!json || json.code !== 0) {
+            reject(new Error(json && json.message ? json.message : '上传失败'));
+          } else {
+            resolve(json.data);
+          }
+        } catch (err) {
+          reject(new Error('上传失败：响应解析错误'));
+        }
+      };
+      xhr.onerror = () => reject(new Error('上传失败：网络异常'));
+      xhr.send(fd);
+    });
+  }
+
+  function showUploadProgress(percent) {
+    const box = $('#uploadProgress');
+    if (!box) return;
+    box.style.display = 'block';
+    const bar = $('#uploadBar');
+    const text = $('#uploadText');
+    if (bar) bar.style.width = Math.max(2, percent) + '%';
+    if (text) text.textContent = percent + '%';
+  }
+
+  function showUploadRetry(files) {
+    const box = $('#uploadProgress');
+    if (!box) return;
+    box.style.display = 'block';
+    box.innerHTML = `<div class="row"><b class="err-text">上传失败</b>
+      <button class="btn sm" id="uploadRetry">重试</button></div>`;
+    const btn = $('#uploadRetry');
+    if (btn) btn.onclick = () => doUploadFiles(files);
+  }
+
+  async function doParseFile(fileId, silent) {
+    try {
+      if (!silent) toast('正在创建解析任务…');
+      const task = await api('/api/file/' + fileId + '/parse?operatorId=' + user.id, { method: 'POST' });
+      showAiProgress(0, 'QUEUED', '任务已创建，等待转写…');
+      pollTask(task.taskNo, state.meeting.id);
+      if (!silent) toast('已开始解析，可在上方查看进度');
+    } catch (e) {
+      toast(friendlyError(e), 'err');
+    }
+  }
+
+  async function openFileTagsModal(id) {
+    const f = (state.meetingFiles || []).find((x) => Number(x.id) === Number(id));
+    if (!f) return;
+    modal('编辑文件标签', `
+      <div class="field"><label>标签（逗号分隔，最多 5 个）</label>
+        <input id="fTags" value="${esc((f.tags || []).join(','))}" placeholder="例如：周会,录音">
+      </div>
+      <div class="hint-line">标签用于会议内检索，不会改变文件内容。</div>
+    `, async () => {
+      const tags = $('#fTags').value.split(',').map((s) => s.trim()).filter(Boolean);
+      await api('/api/file/' + id + '?operatorId=' + user.id, { method: 'PUT', body: { tags } });
+      toast('标签已更新');
+      await openMeeting(state.meeting.id);
+    }, '保存');
+  }
+
+  function renderDetail(m, minutes, todos, versions = [], files = []) {
     const actions = meetingActions(m, minutes);
     const minutesHtml = renderMinutes(minutes, versions);
     const todoHtml = renderMeetingTodos(todos);
@@ -489,7 +664,6 @@
         </div>
         <div class="actionbar">
           ${actions}
-          <input type="file" id="fileInput" accept=".mp3,.m4a,.wav,.aac,.amr,.txt" hidden>
         </div>
         <div class="ai-progress" id="aiProgress" style="display:none">
           <div class="row"><b id="aiStageText">排队中</b><span id="aiPercent">0%</span></div>
@@ -498,6 +672,7 @@
         </div>
       </div>
 
+      ${renderFilesCard(m, files)}
       ${minutesHtml}
       ${todoHtml}
 
@@ -508,29 +683,15 @@
           : '<div class="empty">还没有转写文本。上传录音后 AI 生成，或直接上传 txt 文字稿。</div>'}
       </details>`;
 
-    const input = $('#fileInput');
-    if (input) {
-      input.onchange = async () => {
-        const file = input.files && input.files[0];
-        if (!file) return;
-        const fd = new FormData();
-        fd.append('file', file);
-        const meetingId = state.uploadId;
-        const meetingStatus = state.meeting ? state.meeting.status : '';
-        try {
-          const r = await api('/api/meeting/' + meetingId + '/upload', { method: 'POST', body: fd });
-          await openMeeting(meetingId);
-          if (['FINISHED', 'MINUTES_PENDING'].includes(meetingStatus)) {
-            toast('上传成功，正在生成纪要…');
-            await startAi(meetingId);
-          } else {
-            toast('上传成功：' + r.originalName + '；结束会议后自动生成纪要');
-          }
-        } catch (e) {
-          toast(e.message, 'err');
-        }
+    const fileSearch = $('#fileSearch');
+    if (fileSearch) {
+      fileSearch.onkeydown = (e) => {
+        if (e.key !== 'Enter') return;
+        state.fileFilter.keyword = fileSearch.value.trim();
+        openMeeting(m.id);
       };
     }
+    bindFileInput();
   }
 
   function canEditMeeting(m) {
@@ -568,7 +729,7 @@
       if (m.hasTranscript || m.hasAudio) {
         return { label: '生成纪要', act: 'gen-ai', hint: '已有录音或转写，可直接生成草稿' };
       }
-      return { label: '上传录音并生成', act: 'upload-audio', hint: '上传录音或文字稿后自动生成纪要' };
+      return { label: '上传录音并生成', act: 'upload-files', hint: '上传录音或文字稿后自动生成纪要' };
     }
     if (minutes.confirmStatus === 'DRAFT') {
       if (!canEditMinutes(m, minutes)) return null;
@@ -596,8 +757,8 @@
       more.push(`<button class="btn sm ghost" data-act="edit-meeting" data-id="${m.id}">编辑会议信息</button>`);
     }
     if (['DRAFT', 'ONGOING', 'FINISHED', 'MINUTES_PENDING'].includes(m.status)
-        && (!main || main.act !== 'upload-audio')) {
-      more.push(`<button class="btn sm ghost" data-act="upload-audio" data-id="${m.id}">${m.hasAudio ? '重新上传录音' : '上传录音/文字稿'}</button>`);
+        && (!main || main.act !== 'upload-files')) {
+      more.push(`<button class="btn sm ghost" data-act="upload-files" data-id="${m.id}">${m.hasAudio ? '重新上传文件' : '上传录音/文字稿'}</button>`);
     }
     if (minutes && minutes.confirmStatus === 'DRAFT' && canEditMinutes(m, minutes)) {
       more.push(`<button class="btn sm ghost" data-act="edit-minutes" data-id="${minutes.id}">编辑纪要</button>`);
@@ -1536,7 +1697,7 @@
       const name = $('#uName').value.trim();
       const account = $('#uAccount').value.trim();
       if (!name || !account) throw new Error('姓名和账号必填');
-      await api('/api/user', {
+      await api('/api/user?operatorId=' + user.id, {
         method: 'POST',
         body: {
           name: name, account: account,
@@ -1559,7 +1720,7 @@
     `, async () => {
       const name = $('#deptName').value.trim();
       if (!name) throw new Error('请填写部门名称');
-      await api('/api/dept', {
+      await api('/api/dept?operatorId=' + user.id, {
         method: 'POST',
         body: { name: name, parentId: Number($('#deptParent').value || 0) }
       });
@@ -1738,7 +1899,8 @@
   }
 
   const WRITE_ACTS = new Set([
-    'meeting-status', 'publish-minutes', 'gen-ai', 'dispatch-todo', 'todo-status', 'scan-overdue'
+    'meeting-status', 'publish-minutes', 'gen-ai', 'dispatch-todo', 'todo-status', 'scan-overdue',
+    'parse-file', 'delete-file', 'batch-delete-files'
   ]);
 
   async function onViewClick(e) {
@@ -1782,10 +1944,41 @@
           }
           break;
         }
-        case 'upload-audio':
-          state.uploadId = id;
-          $('#fileInput').click();
+        case 'upload-files': {
+          const fileInput = $('#fileInputMulti');
+          if (fileInput) fileInput.click();
           break;
+        }
+        case 'file-filter':
+          state.fileFilter.category = el.dataset.category || '';
+          await openMeeting(state.meeting.id);
+          break;
+        case 'parse-file':
+          await doParseFile(id, false);
+          break;
+        case 'edit-file-tags':
+          await openFileTagsModal(id);
+          break;
+        case 'delete-file':
+          confirmDanger('删除文件', '文件会从磁盘和列表中删除，且不可恢复。确认删除？', async () => {
+            await api('/api/file/' + id + '?operatorId=' + user.id, { method: 'DELETE' });
+            toast('文件已删除');
+            await openMeeting(state.meeting.id);
+          }, '确认删除');
+          break;
+        case 'batch-delete-files': {
+          const ids = $$('#fileCard input[data-file-id]:checked').map((x) => Number(x.dataset.fileId));
+          if (!ids.length) {
+            toast('请先勾选要删除的文件');
+            break;
+          }
+          confirmDanger('批量删除文件', `将删除 ${ids.length} 个文件，且不可恢复。确认删除？`, async () => {
+            const r = await api('/api/file/batch-delete?operatorId=' + user.id, { method: 'POST', body: ids });
+            toast('已删除 ' + r.count + ' 个文件');
+            await openMeeting(state.meeting.id);
+          }, '确认删除');
+          break;
+        }
         case 'gen-ai':
           await startAi(id);
           break;

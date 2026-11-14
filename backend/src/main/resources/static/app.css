@@ -476,6 +476,18 @@ td .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
 .transcript-card > summary { list-style: none; cursor: pointer; }
 .transcript-card > summary::-webkit-details-marker { display: none; }
 
+/* ---------- 会议文件管理 ---------- */
+.file-card .card-head { margin-bottom: 10px; }
+.file-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.file-tag { background: #eef4ff; color: var(--brand); border-radius: 999px; padding: 2px 8px; font-size: 11px; }
+.file-error { color: var(--red); font-size: 12px; margin-top: 4px; line-height: 1.5; }
+.file-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.upload-progress { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #f8faff; }
+.upload-progress .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.upload-progress .bar { height: 6px; background: #e6ecf8; border-radius: 999px; overflow: hidden; }
+.upload-progress .bar i { display: block; height: 100%; width: 2%; background: var(--brand); transition: width .15s ease; }
+.err-text { color: var(--red); }
+
 @media (max-width: 760px) {
   .home-stats { grid-template-columns: repeat(2, 1fr); }
   .home-grid { grid-template-columns: 1fr; }

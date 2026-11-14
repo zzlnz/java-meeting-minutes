@@ -5,6 +5,8 @@ import com.zhanshuihua.meeting.ai.dto.AiTaskVO;
 import com.zhanshuihua.meeting.ai.entity.AiTask;
 import com.zhanshuihua.meeting.ai.mapper.AiTaskMapper;
 import com.zhanshuihua.meeting.common.BizException;
+import com.zhanshuihua.meeting.file.entity.MeetingFile;
+import com.zhanshuihua.meeting.file.mapper.MeetingFileMapper;
 import com.zhanshuihua.meeting.meeting.entity.Meeting;
 import com.zhanshuihua.meeting.meeting.service.MeetingService;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +27,7 @@ public class AiTaskService {
     private final AiTaskMapper taskMapper;
     private final MeetingService meetingService;
     private final AiTaskRunner runner;
+    private final MeetingFileMapper fileMapper;
 
     public AiTaskVO create(Long meetingId) {
         Meeting m = meetingService.getMeeting(meetingId);
@@ -80,6 +83,10 @@ public class AiTaskService {
         t.setRetryCount(t.getRetryCount() == null ? 1 : t.getRetryCount() + 1);
         t.setFinishedAt(null);
         taskMapper.updateById(t);
+        fileMapper.update(null, Wrappers.<MeetingFile>lambdaUpdate()
+                .eq(MeetingFile::getTaskNo, t.getTaskNo())
+                .set(MeetingFile::getParseStatus, "PARSING")
+                .set(MeetingFile::getErrorMsg, null));
         runner.run(t.getId());
         return toVO(t);
     }

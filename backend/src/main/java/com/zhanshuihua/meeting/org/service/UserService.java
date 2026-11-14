@@ -56,7 +56,8 @@ public class UserService {
         return toVOList(List.of(u)).get(0);
     }
 
-    public Long create(UserForm form) {
+    public Long create(UserForm form, Long operatorId) {
+        checkAdmin(operatorId);
         Long exists = userMapper.selectCount(
                 Wrappers.<SysUser>lambdaQuery().eq(SysUser::getAccount, form.getAccount()));
         if (exists != null && exists > 0) {
@@ -77,7 +78,8 @@ public class UserService {
         return u.getId();
     }
 
-    public void update(Long id, UserForm form) {
+    public void update(Long id, UserForm form, Long operatorId) {
+        checkAdmin(operatorId);
         SysUser u = userMapper.selectById(id);
         if (u == null) {
             throw new BizException(404, "员工不存在");
@@ -113,11 +115,22 @@ public class UserService {
         userMapper.updateById(u);
     }
 
-    public void delete(Long id) {
+    public void delete(Long id, Long operatorId) {
+        checkAdmin(operatorId);
         if (userMapper.selectById(id) == null) {
             throw new BizException(404, "员工不存在");
         }
         userMapper.deleteById(id);
+    }
+
+    private void checkAdmin(Long operatorId) {
+        SysUser op = operatorId == null ? null : userMapper.selectById(operatorId);
+        if (op == null) {
+            throw new BizException(401, "操作人不存在");
+        }
+        if (!"ADMIN".equals(op.getRole())) {
+            throw new BizException(403, "只有管理员可以维护员工");
+        }
     }
 
     private void checkDept(Long deptId) {

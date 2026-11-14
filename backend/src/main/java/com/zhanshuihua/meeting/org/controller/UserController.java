@@ -39,19 +39,22 @@ public class UserController {
     }
 
     @PostMapping
-    public Result<Long> create(@RequestBody @Valid UserForm form) {
-        return Result.ok(userService.create(form));
+    public Result<Long> create(@RequestBody @Valid UserForm form,
+                               @RequestParam(required = false) Long operatorId) {
+        return Result.ok(userService.create(form, operatorId));
     }
 
     @PutMapping("/{id}")
-    public Result<Void> update(@PathVariable Long id, @RequestBody @Valid UserForm form) {
-        userService.update(id, form);
+    public Result<Void> update(@PathVariable Long id, @RequestBody @Valid UserForm form,
+                               @RequestParam(required = false) Long operatorId) {
+        userService.update(id, form, operatorId);
         return Result.ok();
     }
 
     @DeleteMapping("/{id}")
-    public Result<Void> delete(@PathVariable Long id) {
-        userService.delete(id);
+    public Result<Void> delete(@PathVariable Long id,
+                               @RequestParam(required = false) Long operatorId) {
+        userService.delete(id, operatorId);
         return Result.ok();
     }
 }

@@ -5,6 +5,7 @@ import com.zhanshuihua.meeting.meeting.entity.Meeting;
 import com.zhanshuihua.meeting.meeting.mapper.MeetingMapper;
 import com.zhanshuihua.meeting.meeting.mapper.MeetingParticipantMapper;
 import com.zhanshuihua.meeting.minutes.mapper.MeetingMinutesMapper;
+import com.zhanshuihua.meeting.notify.service.NotifyService;
 import com.zhanshuihua.meeting.org.entity.SysUser;
 import com.zhanshuihua.meeting.org.mapper.SysDeptMapper;
 import com.zhanshuihua.meeting.org.mapper.SysUserMapper;
@@ -19,6 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -29,6 +32,7 @@ class MeetingServiceTest {
     private MeetingMapper meetingMapper;
     private MeetingMinutesMapper minutesMapper;
     private SysUserMapper userMapper;
+    private NotifyService notifyService;
     private MeetingService service;
 
     @BeforeEach
@@ -36,8 +40,9 @@ class MeetingServiceTest {
         meetingMapper = mock(MeetingMapper.class);
         minutesMapper = mock(MeetingMinutesMapper.class);
         userMapper = mock(SysUserMapper.class);
+        notifyService = mock(NotifyService.class);
         service = new MeetingService(meetingMapper, mock(MeetingParticipantMapper.class),
-                minutesMapper, userMapper, mock(SysDeptMapper.class));
+                minutesMapper, userMapper, mock(SysDeptMapper.class), notifyService);
     }
 
     @Test
@@ -65,6 +70,8 @@ class MeetingServiceTest {
 
         assertEquals("FINISHED", m.getStatus());
         assertNotNull(m.getEndTime());
+        verify(notifyService).send(eq(10L), eq("MEETING_FINISHED"), anyString(), anyString(),
+                eq("MEETING"), eq(1L));
     }
 
     @Test

@@ -33,7 +33,7 @@ javaee期末大作业/
 │   ├── target/meeting-ai-0.0.1-SNAPSHOT.jar
 │   └── uploads/                        运行期上传文件（相对 backend 工作目录）
 ├── db/
-│   ├── schema.sql                      11 张表
+│   ├── schema.sql                      12 张表
 │   ├── seed.sql                        6 部门 + 6 员工（基线种子）
 │   ├── reset_demo.sql                  清业务数据，保留部门和员工
 │   └── migration_dispatch.sql          待办派发字段迁移
@@ -272,13 +272,14 @@ flowchart LR
 
 ## 5. 数据库模型
 
-### 5.1 表清单（当前实际 11 张）
+### 5.1 表清单（当前实际 12 张）
 
 | 表 | 作用 | 关键约束/索引 |
 |---|---|---|
 | `sys_dept` | 部门树 | `parent_id` 逻辑父级；`idx_parent` |
 | `sys_user` | 员工 | `uk_account(account)`；`idx_dept`；密码为 BCrypt |
 | `meeting` | 会议 | `start_time NOT NULL`、`end_time NULL`、`location varchar(128)`；`idx_organizer/status/start_time` |
+| `meeting_file` | 会议文件（录音/文字稿） | `category AUDIO/TEXT`、`parse_status UPLOADED/PARSING/SUCCESS/FAILED`、`tags`、`task_no`；`idx_meeting/category/parse_status/task_no` |
 | `meeting_participant` | 参会人 | `uk_meeting_user(meeting_id,user_id)` |
 | `meeting_minutes` | 纪要版本 | `uk_meeting_version(meeting_id,version)`；`summary TEXT`、`topics/decisions LONGTEXT`（JSON 字符串） |
 | `todo_item` | 待办 | `dispatch_status`、`dispatched_at`、`dispatcher_id`、`minutes_id`；`idx_assignee_status`、`idx_dispatch_status`、`idx_due_time`、`idx_meeting` |
@@ -405,6 +406,21 @@ erDiagram
 | `GET` | `/api/ai/task/latest?meetingId=` | 最近一次任务，用于刷新后恢复进度；无任务返回 `null` |
 | `GET` | `/api/ai/task/{taskNo}` | 轮询状态/进度/错误/耗时 |
 | `POST` | `/api/ai/task/{taskNo}/retry` | 只有 `FAILED` 可重试 |
+
+`AiTaskScheduler` 每 5 分钟回收运行超过 30 分钟的任务，置 `FAILED` 并同步 `meeting_file.parse_status`。
+
+### 6.8 会议文件
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/api/file/page?meetingId=&category=&tag=&keyword=` | 文件列表，支持分类、标签、文件名检索 |
+| `POST` | `/api/file/upload?meetingId=&uploadedBy=` | 批量上传 `files[]`；mp3/m4a/wav/aac/amr/txt，txt ≤2MB |
+| `PUT` | `/api/file/{id}?operatorId=` | 修改标签（≤5 个）与分类 |
+| `DELETE` | `/api/file/{id}?operatorId=` | 删除记录与磁盘文件 |
+| `POST` | `/api/file/batch-delete?operatorId=` | 批量删除 |
+| `POST` | `/api/file/{id}/parse?operatorId=` | 以该文件为输入创建 AI 任务，回写 `meeting.audio_path/transcript` |
+
+权限：ADMIN、会议组织者或上传人。启动时 `MeetingFileSchemaInitializer` 执行幂等建表，失败只告警。
 
 ## 7. 关键业务流程
 

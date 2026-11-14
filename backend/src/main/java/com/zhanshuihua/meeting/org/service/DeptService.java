@@ -72,11 +72,13 @@ public class DeptService {
         return roots;
     }
 
-    public Long create(DeptForm form) {
+    public Long create(DeptForm form, Long operatorId) {
+        checkAdmin(operatorId);
         Long parentId = form.getParentId() == null ? 0L : form.getParentId();
         if (parentId != 0L && deptMapper.selectById(parentId) == null) {
             throw new BizException("上级部门不存在");
         }
+        checkLeader(form.getLeaderId());
         SysDept d = new SysDept();
         d.setParentId(parentId);
         d.setName(form.getName().trim());
@@ -87,7 +89,8 @@ public class DeptService {
         return d.getId();
     }
 
-    public void update(Long id, DeptForm form) {
+    public void update(Long id, DeptForm form, Long operatorId) {
+        checkAdmin(operatorId);
         SysDept d = deptMapper.selectById(id);
         if (d == null) {
             throw new BizException(404, "部门不存在");
@@ -99,8 +102,10 @@ public class DeptService {
             if (deptMapper.selectById(form.getParentId()) == null) {
                 throw new BizException("上级部门不存在");
             }
+            checkParentCycle(id, form.getParentId());
             d.setParentId(form.getParentId());
         }
+        checkLeader(form.getLeaderId());
         if (StringUtils.hasText(form.getName())) {
             d.setName(form.getName().trim());
         }
@@ -116,7 +121,8 @@ public class DeptService {
         deptMapper.updateById(d);
     }
 
-    public void delete(Long id) {
+    public void delete(Long id, Long operatorId) {
+        checkAdmin(operatorId);
         if (deptMapper.selectById(id) == null) {
             throw new BizException(404, "部门不存在");
         }
@@ -131,5 +137,39 @@ public class DeptService {
             throw new BizException("该部门下还有员工，不能删除");
         }
         deptMapper.deleteById(id);
+    }
+
+    private void checkAdmin(Long operatorId) {
+        SysUser op = operatorId == null ? null : userMapper.selectById(operatorId);
+        if (op == null) {
+            throw new BizException(401, "操作人不存在");
+        }
+        if (!"ADMIN".equals(op.getRole())) {
+            throw new BizException(403, "只有管理员可以维护部门");
+        }
+    }
+
+    /** 负责人必须是存在且在职的员工 */
+    private void checkLeader(Long leaderId) {
+        if (leaderId == null) {
+            return;
+        }
+        SysUser u = userMapper.selectById(leaderId);
+        if (u == null || !Objects.equals(u.getStatus(), 1)) {
+            throw new BizException("部门负责人不存在或已离职");
+        }
+    }
+
+    /** 防止把部门挂到自己的子孙下面，形成环 */
+    private void checkParentCycle(Long id, Long parentId) {
+        Long cursor = parentId;
+        int guard = 0;
+        while (cursor != null && cursor != 0L && guard++ < 100) {
+            if (cursor.equals(id)) {
+                throw new BizException("上级部门不能是自己的下级部门");
+            }
+            SysDept parent = deptMapper.selectById(cursor);
+            cursor = parent == null ? 0L : parent.getParentId();
+        }
     }
 }

@@ -2,6 +2,7 @@ package com.zhanshuihua.meeting.ai.service;
 
 import com.zhanshuihua.meeting.ai.entity.AiTask;
 import com.zhanshuihua.meeting.ai.mapper.AiTaskMapper;
+import com.zhanshuihua.meeting.file.mapper.MeetingFileMapper;
 import com.zhanshuihua.meeting.meeting.service.MeetingService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -23,7 +24,8 @@ class AiTaskServiceTest {
     @BeforeEach
     void setUp() {
         taskMapper = mock(AiTaskMapper.class);
-        service = new AiTaskService(taskMapper, mock(MeetingService.class), mock(AiTaskRunner.class));
+        service = new AiTaskService(taskMapper, mock(MeetingService.class), mock(AiTaskRunner.class),
+                mock(MeetingFileMapper.class));
     }
 
     @Test

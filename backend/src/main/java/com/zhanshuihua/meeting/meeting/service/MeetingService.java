@@ -12,6 +12,7 @@ import com.zhanshuihua.meeting.meeting.mapper.MeetingMapper;
 import com.zhanshuihua.meeting.meeting.mapper.MeetingParticipantMapper;
 import com.zhanshuihua.meeting.minutes.entity.MeetingMinutes;
 import com.zhanshuihua.meeting.minutes.mapper.MeetingMinutesMapper;
+import com.zhanshuihua.meeting.notify.service.NotifyService;
 import com.zhanshuihua.meeting.org.entity.SysDept;
 import com.zhanshuihua.meeting.org.entity.SysUser;
 import com.zhanshuihua.meeting.org.mapper.SysDeptMapper;
@@ -58,6 +59,7 @@ public class MeetingService {
     private final MeetingMinutesMapper minutesMapper;
     private final SysUserMapper userMapper;
     private final SysDeptMapper deptMapper;
+    private final NotifyService notifyService;
 
     @Value("${meeting.upload-dir:./uploads}")
     private String uploadDir;
@@ -185,6 +187,7 @@ public class MeetingService {
             throw new BizException("状态不允许从 " + m.getStatus() + " 变为 " + target);
         }
         LocalDateTime now = LocalDateTime.now();
+        List<Long> finishedRecipients = new ArrayList<>();
         m.setStatus(target);
         if ("ONGOING".equals(target)
                 && (m.getStartTime() == null || now.isBefore(m.getStartTime()))) {
@@ -197,6 +200,10 @@ public class MeetingService {
                 m.setStartTime(now);
             }
             m.setEndTime(now);
+            if (m.getOrganizerId() != null) {
+                finishedRecipients.add(m.getOrganizerId());
+            }
+            participantUsers(id).forEach(u -> finishedRecipients.add(u.getId()));
             // 已经写好纪要草稿的会议，结束后直接进入“纪要待确认”，少一步操作
             long draftCount = minutesMapper.selectCount(Wrappers.<MeetingMinutes>lambdaQuery()
                     .eq(MeetingMinutes::getMeetingId, id)
@@ -206,6 +213,12 @@ public class MeetingService {
             }
         }
         meetingMapper.updateById(m);
+        if ("FINISHED".equals(target)) {
+            finishedRecipients.stream().distinct().forEach(uid ->
+                    notifyService.send(uid, "MEETING_FINISHED",
+                            "会议已结束", "「" + m.getTitle() + "」已结束，等待纪要确认",
+                            "MEETING", m.getId()));
+        }
     }
 
     /**

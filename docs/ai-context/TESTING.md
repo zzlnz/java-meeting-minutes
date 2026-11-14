@@ -17,7 +17,7 @@
 | ASR | `mlx-community/whisper-large-v3-turbo`（`ai.asr.provider=whisper`） |
 | LLM | Ollama `qwen3.5:9b`（`http://127.0.0.1:11434`） |
 | 测试数据 | 演示录音 `会议录音.mp3`（70.7 秒，单人朗读）；当前数据库另有工作数据 |
-| 自动化测试 | 6 个测试类、41 个用例；`mvn test` 全通过（2026-11-14） |
+| 自动化测试 | 7 个测试类、44 个用例；`mvn test` 全通过（2026-11-14） |
 
 ## 2. 测试工具与命令
 
@@ -37,7 +37,7 @@ cd "/Users/zhanshuihua/Desktop/javaee期末大作业/backend"
 mvn -B test
 ```
 
-当前 6 个测试类：`DateResolverTest`、`AssigneeResolverTest`、`MeetingServiceTest`、`TodoServiceTest`、`MinutesServiceTest`、`AiTaskServiceTest`。
+当前 7 个测试类：`DateResolverTest`、`AssigneeResolverTest`、`MeetingServiceTest`、`TodoServiceTest`、`MinutesServiceTest`、`AiTaskServiceTest`、`FileServiceTest`。
 本机 PATH 无 `mvn` 时可用 IDEA 内置：`/Applications/IntelliJ IDEA.app/Contents/plugins/maven/lib/maven3/bin/mvn`。
 
 ### 2.2 前端语法
@@ -93,7 +93,7 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | AI 流水线 | 历史 + 数据 | 4 条 `ai_task SUCCESS` |
 | 待办派发/执行 | 手工 | 草稿、派发、接单、开始、完成、改派 |
 | 通知/审计 | 手工 + 数据 | 站内信、`operation_log` |
-| 自动化回归 | 6 类 / 41 用例 | 日期解析、人名对齐、会议/待办/纪要核心规则、AI 任务查询 |
+| 自动化回归 | 7 类 / 44 用例 | 日期解析、人名对齐、会议/待办/纪要核心规则、AI 任务查询、文件解析 |
 | 权限负向 | 手工 + 单测 | 会议编辑/删除/状态、待办更新/删除、数据范围（T-28–T-30） |
 | 性能/并发 | 未覆盖 | 无压测；AI 线程池未做并发验证 |
 
@@ -133,7 +133,7 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | T-23 | 站内信 | 派发/发布后查看消息中心 | 未读、可标记已读、全部已读 | 历史 UI 点测；DB 有 39 条 | 通过（历史） | `notify_message` |
 | T-24 | 审计 | 派发/发布/状态变更后查 `operation_log` | 有对应 module/action | 当前 DB 34 条 | 通过（当前数据） | `operation_log` |
 | T-25 | AI 关闭/模型失败降级 | 停 Ollama 或 `ai.enabled=false` | 任务 FAILED，业务仍可用 | 历史设计验证；最近未复跑 | 未验证 | `LlmClient` 异常路径 |
-| T-26 | 自动化测试 | `cd backend && mvn test` | 测试类全部通过 | 2026-11-14 19:45 实测：6 个测试类、41 个用例，`Tests run: 41, Failures: 0, Errors: 0, Skipped: 0`；`BUILD SUCCESS` | 通过（当前） | `backend/src/test/java/**` |
+| T-26 | 自动化测试 | `cd backend && mvn test` | 测试类全部通过 | 2026-11-14 20:15 实测：7 个测试类、44 个用例，`Tests run: 44, Failures: 0, Errors: 0, Skipped: 0`；`BUILD SUCCESS` | 通过（当前） | `backend/src/test/java/**` |
 | T-27 | Git 追溯 | `git log --oneline` | 有提交历史 | 2026-11-14 已初始化 `main`，基线提交 `0a356b0`；历史起点晚于项目早期改动 | 通过（当前） | `git status` / `git log` |
 | T-28 | 会议权限负向（删除/状态） | `DELETE` / `status` 不带或带错误 `operatorId` | 缺少操作人 400；非组织者 403 | 2026-11-14 19:25 实测：无 `operatorId` → `code=400 缺少操作人`；EMPLOYEE 4 操作 organizer=1 的会议 10 → `code=403`；组织者 4 对临时会议 14 开始/取消成功，非组织者 6 改状态/删除 → 403，组织者删除成功、随后查询 404 | 通过（当前运行） | `MeetingController`、`MeetingService` |
 | T-29 | 待办更新/删除权限 | `PUT/DELETE /api/todo/{id}` 不带或带错误 `operatorId` | 缺少操作人 401；非本人 403 | 2026-11-14 19:25 实测：待办 27（creator=1）无 `operatorId` → `code=401 操作人不存在`；EMPLOYEE 4 → `code=403`；临时待办 28 由创建人 4 更新/删除成功，删除后查询 404 | 通过（当前运行） | `TodoController`、`TodoService` |
@@ -146,6 +146,12 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | T-36 | 危险操作确认 | 结束/取消会议、发布纪要、取消待办 | 弹出二次确认，取消不执行 | 代码路径已接入 `confirmDanger`；页面回归只展开「更多操作」，未执行破坏性点击 | 已实现（未做破坏性实测） | `onViewClick` |
 | T-37 | 待办页签 | 打开待办中心 | 三页签且默认「待我处理」 | 2026-11-14 19:50 浏览器实测：`待我处理 0 / 我发起的 6 / 全部 24`，默认选中待我处理，无空白 | 通过（页面回归） | `renderTodos` |
 | T-38 | 工作台 | 登录后进工作台 | 待我处理、我发起的待确认、会议下一步 + 四个统计卡 | 2026-11-14 19:50 浏览器实测：三块区域和四统计卡正常；进入会议 15 详情显示「下一步：结束会议」横幅 | 通过（页面回归） | `renderHome`、`nextAction` |
+| T-39 | 文件批量上传与检索 | 临时会议 19 上传 2 个 txt，改标签后按标签/分类检索 | 上传成功；标签可更新；筛选结果正确 | 2026-11-14 20:14 实测：`ids=[1,2]`、`total=2`；标签改为「周会,重要」后按周会检索 `total=1`；`category=TEXT` `total=2` | 通过（当前运行） | `FileController`、`FileService` |
+| T-40 | 文件删除与批量删除 | 单删一个、再批量删除剩余 | 记录与磁盘文件删除；列表数量递减 | 实测单删后剩 1，批删返回 `count=1`；随后删除临时会议 19 | 通过（当前运行） | `FileService.delete/batchDelete` |
+| T-41 | 文件权限 | 非组织者上传文件 | 403 | `POST /api/file/upload?meetingId=10&uploadedBy=4` → `code=403 只有管理员、会议组织者或上传人可以管理文件` | 通过（当前运行） | `FileService.checkPermission` |
+| T-42 | 组织权限 | 无操作人/普通员工维护部门与员工 | 401/403 | `POST /api/dept` 无 `operatorId` → 401；`operatorId=4` → 403；`POST /api/user?operatorId=4` → 403 | 通过（当前运行） | `DeptService`、`UserService` |
+| T-43 | 建表自检 | 启动后查 `/api/health` 与文件列表 | 表存在，接口可用 | `/api/health` 返回 `db=12`；`GET /api/file/page?meetingId=1` 返回 `code=0`、`total=0` | 通过（当前运行） | `MeetingFileSchemaInitializer` |
+| T-44 | 文件管理页面 | 打开会议 17 详情、待办中心 | 文件卡片、筛选、空状态、无控制台错误 | 浏览器实测：文件卡片含上传/删除按钮、三类筛选与空状态；待办中心正常；console 无报错 | 通过（页面回归） | `renderFilesCard` |
 
 ## 5. 历史 AI 评测（不是本次回归）
 
