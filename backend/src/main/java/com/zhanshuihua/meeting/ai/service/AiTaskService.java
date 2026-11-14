@@ -58,6 +58,16 @@ public class AiTaskService {
         return toVO(load(taskNo));
     }
 
+    /** 会议最近一次 AI 任务，用于刷新页面后恢复进度；没有任务时返回 null。 */
+    public AiTaskVO latest(Long meetingId) {
+        AiTask t = taskMapper.selectOne(Wrappers.<AiTask>lambdaQuery()
+                .eq(AiTask::getBizType, "MEETING_MINUTES")
+                .eq(AiTask::getBizId, meetingId)
+                .orderByDesc(AiTask::getId)
+                .last("LIMIT 1"));
+        return t == null ? null : toVO(t);
+    }
+
     public AiTaskVO retry(String taskNo) {
         AiTask t = load(taskNo);
         if (!"FAILED".equals(t.getStatus())) {

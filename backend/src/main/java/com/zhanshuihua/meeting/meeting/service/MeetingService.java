@@ -10,6 +10,8 @@ import com.zhanshuihua.meeting.meeting.entity.Meeting;
 import com.zhanshuihua.meeting.meeting.entity.MeetingParticipant;
 import com.zhanshuihua.meeting.meeting.mapper.MeetingMapper;
 import com.zhanshuihua.meeting.meeting.mapper.MeetingParticipantMapper;
+import com.zhanshuihua.meeting.minutes.entity.MeetingMinutes;
+import com.zhanshuihua.meeting.minutes.mapper.MeetingMinutesMapper;
 import com.zhanshuihua.meeting.org.entity.SysDept;
 import com.zhanshuihua.meeting.org.entity.SysUser;
 import com.zhanshuihua.meeting.org.mapper.SysDeptMapper;
@@ -53,6 +55,7 @@ public class MeetingService {
 
     private final MeetingMapper meetingMapper;
     private final MeetingParticipantMapper participantMapper;
+    private final MeetingMinutesMapper minutesMapper;
     private final SysUserMapper userMapper;
     private final SysDeptMapper deptMapper;
 
@@ -194,6 +197,13 @@ public class MeetingService {
                 m.setStartTime(now);
             }
             m.setEndTime(now);
+            // 已经写好纪要草稿的会议，结束后直接进入“纪要待确认”，少一步操作
+            long draftCount = minutesMapper.selectCount(Wrappers.<MeetingMinutes>lambdaQuery()
+                    .eq(MeetingMinutes::getMeetingId, id)
+                    .eq(MeetingMinutes::getConfirmStatus, "DRAFT"));
+            if (draftCount > 0) {
+                m.setStatus("MINUTES_PENDING");
+            }
         }
         meetingMapper.updateById(m);
     }
@@ -250,19 +260,15 @@ public class MeetingService {
 
     /**
      * AI 任务成功后回写转写文本。
-     * 上传了录音就说明会议已经开完，所以 DRAFT/ONGOING 一并推进到“纪要待确认”，
-     * 已发布和已取消的不动。
+     * 上传录音只准备素材，不推进会议状态；会议结束仍由「结束会议」控制。
      */
     public void applyTranscript(Long meetingId, String transcript, String source) {
         Meeting m = getMeeting(meetingId);
         if (!StringUtils.hasText(m.getTranscript())) {
             m.setTranscript(transcript);
             m.setTranscriptSource(source);
+            meetingMapper.updateById(m);
         }
-        if (!"PUBLISHED".equals(m.getStatus()) && !"CANCELLED".equals(m.getStatus())) {
-            m.setStatus("MINUTES_PENDING");
-        }
-        meetingMapper.updateById(m);
     }
 
     /** 单独取转写全文，避免会议列表接口把大字段带出来 */
@@ -286,9 +292,13 @@ public class MeetingService {
         return userMapper.selectBatchIds(ids);
     }
 
+    /**
+     * 纪要草稿落库后进入“纪要待确认”。只允许从 FINISHED 进入，
+     * 未结束的会议保持原状态，避免绕过结束会议。
+     */
     public void markMinutesPending(Long meetingId) {
         Meeting m = getMeeting(meetingId);
-        if (!"PUBLISHED".equals(m.getStatus()) && !"CANCELLED".equals(m.getStatus())) {
+        if ("FINISHED".equals(m.getStatus())) {
             m.setStatus("MINUTES_PENDING");
             meetingMapper.updateById(m);
         }

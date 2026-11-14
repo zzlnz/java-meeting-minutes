@@ -164,6 +164,12 @@ public class MinutesService {
         if ("PUBLISHED".equals(m.getConfirmStatus())) {
             throw new BizException("纪要已发布");
         }
+        if ("CANCELLED".equals(meeting.getStatus())) {
+            throw new BizException(409, "会议已取消，不能发布纪要");
+        }
+        if (!Set.of("FINISHED", "MINUTES_PENDING", "PUBLISHED").contains(meeting.getStatus())) {
+            throw new BizException(409, "请先结束会议再发布纪要");
+        }
         if (!StringUtils.hasText(m.getSummary())) {
             throw new BizException("纪要摘要为空，不能发布");
         }

@@ -229,9 +229,10 @@ flowchart LR
 
 | hash / view | 渲染函数 | 内容 |
 |---|---|---|
-| `#meetings` | `renderMeetings()` | 会议列表（最多 50 条，按开始时间倒序） |
+| `#home` | `renderHome()` | 工作台：待我处理、我发起的待确认、会议下一步 |
+| `#meetings` | `renderMeetings()` | 会议列表（最多 50 条，按开始时间倒序；支持状态筛选与标题搜索） |
 | `#meeting/{id}` | `openMeeting(id)` + `renderDetail()` | 会议信息、纪要、待办确认、转写全文 |
-| `#todos` | `renderTodos()` | 待办中心四页签 |
+| `#todos` | `renderTodos()` | 待办中心三页签：待我处理 / 我发起的 / 全部（ADMIN/MANAGER） |
 | `#org` | `renderOrg()` | 部门树 + 员工表 |
 | `#notify` | `renderNotify()` | 消息中心 |
 
@@ -247,12 +248,17 @@ flowchart LR
 - `canEditMeeting(m)`：`ADMIN` 或会议组织者，且会议不是 `PUBLISHED`。
 - `canEditMinutes(m, minutes)`：`ADMIN`、会议组织者、或纪要创建人；已发布纪要只读。
 - 页面按钮通过 `data-act` + `#view` 事件委托 `onViewClick()` 分发。
+- `nextAction(m, minutes)` 是详情页与工作台共用的“下一步”唯一主按钮来源，无权限时返回 `null`。
+- 危险动作（结束/取消会议、发布纪要、取消待办）统一走 `confirmDanger()` 二次确认；写操作按钮在请求期间禁用。
+- 错误统一经 `friendlyError()` 转成「原因 + 下一步」文案。
 - 静态资源版本参数只存在于 `app.html` 的 `<link>/<script>`；更新 `app.js`/`app.css` 后要同步改版本号，避免浏览器使用缓存旧脚本。
 
 ### 4.4 核心交互链路
 
-1. **会议**：列表 → 详情 → `openMeetingModal()` 统一新建/编辑。
+1. **会议**：列表/工作台 → 详情 → `openMeetingModal()` 统一新建/编辑。
    - 新建不显示结束时间字段，只显示提示“结束时间不用填写：点「结束会议」时会自动记录实际结束时间”。
+   - 创建成功后直接进入该会议详情，不再停留列表。
+   - 详情页由 `nextAction(m, minutes)` 计算唯一主按钮（开始/结束/生成/发布/新建版本），其余操作收进「更多操作」。
    - 编辑入口只在 `canEditMeeting(m)` 时出现；提交 `PUT /api/meeting/{id}?userId=`。
 2. **手动纪要**：`openMinutesModal(mode)` 形成统一编辑器。
    - `mode='new'`：首次手动写纪要，或已发布后新建版本；
@@ -260,9 +266,9 @@ flowchart LR
    - 摘要、议题、决策、待办四块；底部固定「仅保存草稿 / 取消 / 保存并发布」；
    - `saveMinutes(mode, publishNow)` 收集表单，`POST` 或 `PUT /api/minutes`。
 3. **AI 识别摘要**：编辑器的「AI 识别议题/决策/待办」按钮调用 `POST /api/minutes/ai/extract?userId=`，返回结果只填表单，不落库；已有内容会先 `window.confirm` 提示替换。
-4. **AI 生成纪要**：详情页 `startAi()` → `POST /api/ai/task?meetingId=` → `pollTask()` 每 2 秒查 `GET /api/ai/task/{taskNo}` → `SUCCESS` 后刷新详情。
-5. **待办派发**：会议详情「待办确认」/待办中心「待确认」共用 `openDispatchModal(todoId)`；确认后 `POST /api/todo/{id}/dispatch?operatorId=`。批量走 `POST /api/todo/dispatch-batch?operatorId=`。
-6. **待办执行**：`todoActions(t)` 根据当前用户和状态只生成一个主按钮（接单/开始/完成/改派/确认派发）+「更多」；状态变更走 `POST /api/todo/{id}/status?status=&operatorId=`。
+4. **AI 生成纪要**：详情页上传录音/文字稿后，若会议已结束自动 `POST /api/ai/task?meetingId=`；未结束时只保存素材并提示结束后自动生成。`pollTask()` 每 2 秒查 `GET /api/ai/task/{taskNo}`；进入详情时 `GET /api/ai/task/latest?meetingId=` 恢复进行中/失败状态。
+5. **待办派发**：工作台「我发起的待确认」、会议详情「待办确认」、待办中心「我发起的」共用 `openDispatchModal(todoId)`；确认后 `POST /api/todo/{id}/dispatch?operatorId=`。批量走 `POST /api/todo/dispatch-batch?operatorId=`。
+6. **待办执行**：待办中心默认落「待我处理」；`todoActions(t)` 根据当前用户和状态只生成一个主按钮（接单/开始/完成/改派/确认派发），取消等次要操作收进行内「更多」。
 
 ## 5. 数据库模型
 
@@ -396,6 +402,7 @@ erDiagram
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | `POST` | `/api/ai/task?meetingId=` | 要求已有 `audioPath` 或 `transcript`；同会议不能有运行中任务；返回 `taskNo` |
+| `GET` | `/api/ai/task/latest?meetingId=` | 最近一次任务，用于刷新后恢复进度；无任务返回 `null` |
 | `GET` | `/api/ai/task/{taskNo}` | 轮询状态/进度/错误/耗时 |
 | `POST` | `/api/ai/task/{taskNo}/retry` | 只有 `FAILED` 可重试 |
 
@@ -425,14 +432,17 @@ stateDiagram-v2
 - `ONGOING` 分支在“当前时间早于 startTime”时把 `startTime` 改为当前时间，避免提前开始时结束时间早于开始。
 - `FINISHED` 分支若当前时间早于 startTime，也会修正 startTime，再写 endTime。
 - `meeting_minutes` 发布时 `markPublished` 会把会议直接置为 `PUBLISHED`。
-- `MeetingService.applyTranscript` 会把非 `PUBLISHED/CANCELLED` 的会议直接置为 `MINUTES_PENDING`，即使尚未点「结束会议」；这是当前已知副作用（见 PROGRESS）。
+- `MeetingService.applyTranscript` 只写转写文本，不推进会议状态；上传录音不等于结束会议。
+- `markMinutesPending` 只允许 `FINISHED → MINUTES_PENDING`；其他状态保持原状。
+- 结束会议时若已存在 `DRAFT` 纪要，直接置为 `MINUTES_PENDING`，少一次点击。
+- `MinutesService.publish` 会校验会议状态：`CANCELLED`、`DRAFT`、`ONGOING` 均拒绝发布。
 
 ### 7.2 纪要版本与手动待办
 
 - 每次新建都是新 `version`，由 `nextVersion()` 取同会议最大版本 +1。
 - `createManual`：校验权限 → 校验摘要（必填、≤2000）→ 清洗 `topics/decisions` JSON → 插入纪要 → `syncManualTodos`。
 - `syncManualTodos`：先删除同一 `minutesId` 下 `source=MANUAL&dispatch_status=DRAFT` 的旧草稿，再逐条 `TodoService.create`；已派发/已完成不动。
-- 首次手动纪要（会议尚无已发布版本）会把会议推进到 `MINUTES_PENDING`；已有正式版本时，新草稿不把会议打回。
+- 首次手动纪要（会议尚无已发布版本）只在会议 `FINISHED` 时推进到 `MINUTES_PENDING`；未结束会议只落纪要草稿，状态不变。已有正式版本时，新草稿不把会议打回。
 - `publish`：检查摘要非空、权限 → 置 `confirm_status=PUBLISHED`、`published_by/published_at` → `markPublished` → 给组织者和参会人发 `MINUTES_PUBLISHED` 站内信（幂等：同一 user+type+bizId 只发一次）。
 - 已发布版本的 `PUT` 返回错误；前端只能“新建纪要版本”。
 

@@ -23,6 +23,11 @@ public class AiTaskController {
         return Result.ok(aiTaskService.create(meetingId));
     }
 
+    @GetMapping("/latest")
+    public Result<AiTaskVO> latest(@RequestParam Long meetingId) {
+        return Result.ok(aiTaskService.latest(meetingId));
+    }
+
     @GetMapping("/{taskNo}")
     public Result<AiTaskVO> get(@PathVariable String taskNo) {
         return Result.ok(aiTaskService.get(taskNo));

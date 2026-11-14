@@ -148,6 +148,7 @@ class MinutesServiceTest {
         Meeting m = new Meeting();
         m.setId(id);
         m.setOrganizerId(organizerId);
+        m.setStatus("FINISHED");
         return m;
     }
 

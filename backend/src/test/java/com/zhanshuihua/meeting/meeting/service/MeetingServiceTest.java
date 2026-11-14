@@ -4,6 +4,7 @@ import com.zhanshuihua.meeting.common.BizException;
 import com.zhanshuihua.meeting.meeting.entity.Meeting;
 import com.zhanshuihua.meeting.meeting.mapper.MeetingMapper;
 import com.zhanshuihua.meeting.meeting.mapper.MeetingParticipantMapper;
+import com.zhanshuihua.meeting.minutes.mapper.MeetingMinutesMapper;
 import com.zhanshuihua.meeting.org.entity.SysUser;
 import com.zhanshuihua.meeting.org.mapper.SysDeptMapper;
 import com.zhanshuihua.meeting.org.mapper.SysUserMapper;
@@ -17,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -25,15 +27,17 @@ import static org.mockito.Mockito.when;
 class MeetingServiceTest {
 
     private MeetingMapper meetingMapper;
+    private MeetingMinutesMapper minutesMapper;
     private SysUserMapper userMapper;
     private MeetingService service;
 
     @BeforeEach
     void setUp() {
         meetingMapper = mock(MeetingMapper.class);
+        minutesMapper = mock(MeetingMinutesMapper.class);
         userMapper = mock(SysUserMapper.class);
         service = new MeetingService(meetingMapper, mock(MeetingParticipantMapper.class),
-                userMapper, mock(SysDeptMapper.class));
+                minutesMapper, userMapper, mock(SysDeptMapper.class));
     }
 
     @Test
@@ -100,6 +104,48 @@ class MeetingServiceTest {
                 () -> service.changeStatus(1L, "ONGOING", null));
 
         assertEquals(400, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("转写回写不推进会议状态")
+    void applyTranscriptKeepsStatus() {
+        Meeting m = meeting(1L, "DRAFT", 10L);
+        when(meetingMapper.selectById(1L)).thenReturn(m);
+
+        service.applyTranscript(1L, "会议全文", "ASR");
+
+        assertEquals("DRAFT", m.getStatus());
+        assertEquals("会议全文", m.getTranscript());
+        verify(meetingMapper).updateById(m);
+    }
+
+    @Test
+    @DisplayName("纪要待确认只允许从已结束进入")
+    void markMinutesPendingOnlyFromFinished() {
+        Meeting finished = meeting(1L, "FINISHED", 10L);
+        when(meetingMapper.selectById(1L)).thenReturn(finished);
+        service.markMinutesPending(1L);
+        assertEquals("MINUTES_PENDING", finished.getStatus());
+
+        Meeting ongoing = meeting(2L, "ONGOING", 10L);
+        when(meetingMapper.selectById(2L)).thenReturn(ongoing);
+        service.markMinutesPending(2L);
+        assertEquals("ONGOING", ongoing.getStatus());
+    }
+
+    @Test
+    @DisplayName("结束会议时已有草稿纪要直接进入待确认")
+    void finishingWithDraftMinutesEntersPending() {
+        Meeting m = meeting(1L, "ONGOING", 10L);
+        m.setStartTime(LocalDateTime.now().minusHours(1));
+        when(meetingMapper.selectById(1L)).thenReturn(m);
+        when(userMapper.selectById(10L)).thenReturn(user(10L, "EMPLOYEE"));
+        when(minutesMapper.selectCount(any())).thenReturn(1L);
+
+        service.changeStatus(1L, "FINISHED", 10L);
+
+        assertEquals("MINUTES_PENDING", m.getStatus());
+        assertNotNull(m.getEndTime());
     }
 
     private Meeting meeting(Long id, String status, Long organizerId) {

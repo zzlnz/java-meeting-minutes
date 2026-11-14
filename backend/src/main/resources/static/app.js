@@ -49,7 +49,8 @@
     uploadId: null,
     filterDept: null,
     todoTab: null,
-    todoSummary: {}
+    todoSummary: {},
+    meetingFilter: { status: '', keyword: '' }
   };
 
   const $ = (sel, el = document) => el.querySelector(sel);
@@ -232,10 +233,14 @@
       const btn = $('#mOk');
       btn.disabled = true;
       try {
-        await onOk();
+        const result = await onOk();
+        if (result === false) {
+          btn.disabled = false;
+          return;
+        }
         closeModal();
       } catch (e) {
-        toast(e.message, 'err');
+        toast(friendlyError(e), 'err');
         btn.disabled = false;
       }
     };
@@ -292,13 +297,100 @@
       <option value="LOW"${p === 'LOW' ? ' selected' : ''}>低</option>`;
   }
 
+  /* ================= 工作台 ================= */
+
+  async function renderHome() {
+    state.view = 'home';
+    location.hash = '#home';
+    $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === 'home'));
+
+    const [summary, todoData, draftData, meetingData] = await Promise.all([
+      api('/api/todo/summary?userId=' + user.id),
+      api('/api/todo/page?page=1&size=50&assigneeId=' + user.id + '&dispatchStatus=DISPATCHED&viewerId=' + user.id),
+      api('/api/todo/page?page=1&size=50&creatorId=' + user.id + '&dispatchStatus=DRAFT&viewerId=' + user.id),
+      api('/api/meeting/page?page=1&size=20')
+    ]);
+
+    const myTodos = (todoData.records || [])
+      .filter((t) => ['PENDING', 'ACCEPTED', 'DOING', 'OVERDUE'].includes(t.status));
+    const drafts = draftData.records || [];
+    const meetings = (meetingData.records || []).filter((m) => m.status !== 'CANCELLED'
+      && (user.role === 'ADMIN' || Number(m.organizerId) === Number(user.id)));
+
+    const stat = (label, value, cls) =>
+      `<div class="home-stat ${cls || ''}"><div class="v">${value}</div><div class="k">${label}</div></div>`;
+
+    const todoRows = myTodos.slice(0, 5).map((t) => `
+      <div class="home-row">
+        <div class="hr-main">
+          <div class="content">${esc(t.content)}</div>
+          <div class="sub">${t.meetingTitle ? esc(t.meetingTitle) + ' · ' : ''}截止 ${fmt(t.dueTime)}</div>
+        </div>
+        <div class="hr-side">${todoStatusPill(t)}${todoActions(t)}</div>
+      </div>`).join('');
+
+    const draftRows = drafts.slice(0, 5).map((t) => `
+      <div class="home-row">
+        <div class="hr-main">
+          <div class="content">${esc(t.content)}</div>
+          <div class="sub">建议负责人：${t.assigneeName ? esc(t.assigneeName) : '待指派'} · 截止 ${fmt(t.dueTime)}</div>
+        </div>
+        <div class="hr-side"><span class="pill amber">待确认</span>
+          <button class="btn sm primary" data-act="dispatch-todo" data-id="${t.id}">确认派发</button>
+        </div>
+      </div>`).join('');
+
+    const meetingRows = meetings.slice(0, 6).map((m) => {
+      const na = nextAction(m, null);
+      return `
+        <div class="home-row clickable" data-act="open-meeting" data-id="${m.id}">
+          <div class="hr-main">
+            <div class="content">${esc(m.title)}</div>
+            <div class="sub">${esc(meetingTimeRange(m))}</div>
+          </div>
+          <div class="hr-side">${pill(MEETING_STATUS, m.status)}
+            ${na ? `<span class="next-hint">${esc(na.label)}</span>` : ''}
+          </div>
+        </div>`;
+    }).join('');
+
+    $('#view').innerHTML = `
+      <div class="page-head">
+        <div><h2>工作台</h2><p class="muted">${esc(user.name)}，这是你现在需要处理的事项</p></div>
+        <div><button class="btn primary" data-act="new-meeting">+ 新建会议</button></div>
+      </div>
+      <div class="home-stats">
+        ${stat('待接收', summary.pending || 0, 'amber')}
+        ${stat('进行中', summary.doing || 0, 'blue')}
+        ${stat('已逾期', summary.overdue || 0, 'red')}
+        ${stat('我发起的草稿', summary.draftMine || 0, 'purple')}
+      </div>
+      <div class="home-grid">
+        <div class="card home-card">
+          <div class="card-head"><h3>待我处理</h3><button class="btn sm ghost" data-act="go-todos">去待办中心</button></div>
+          ${todoRows || '<div class="empty">没有待处理的任务</div>'}
+        </div>
+        <div class="card home-card">
+          <div class="card-head"><h3>我发起的待确认</h3><span class="muted">${drafts.length} 条</span></div>
+          ${draftRows || '<div class="empty">没有待确认的草稿</div>'}
+        </div>
+      </div>
+      <div class="card home-card">
+        <div class="card-head"><h3>会议下一步</h3><button class="btn sm ghost" data-act="back-meetings">全部会议</button></div>
+        ${meetingRows || '<div class="empty">没有需要推进的会议</div>'}
+      </div>`;
+  }
+
   /* ================= 会议列表 ================= */
 
   async function renderMeetings() {
     state.view = 'meetings';
     location.hash = '#meetings';
     $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === 'meetings'));
-    const data = await api('/api/meeting/page?page=1&size=50');
+    let url = '/api/meeting/page?page=1&size=50';
+    if (state.meetingFilter.status) url += '&status=' + encodeURIComponent(state.meetingFilter.status);
+    if (state.meetingFilter.keyword) url += '&keyword=' + encodeURIComponent(state.meetingFilter.keyword);
+    const data = await api(url);
     const rows = (data.records || []).map((m) => `
       <tr class="hover" data-act="open-meeting" data-id="${m.id}">
         <td>
@@ -311,16 +403,33 @@
         <td>${m.hasTranscript ? '<span class="chip">已转写</span>' : '<span class="chip">无转写</span>'}</td>
       </tr>`).join('');
 
+    const chips = [['', '全部'], ['ONGOING', '进行中'], ['MINUTES_PENDING', '待纪要'], ['PUBLISHED', '已发布']]
+      .map(([v, label]) => `<button class="chip${state.meetingFilter.status === v ? ' active' : ''}" data-act="meeting-filter" data-status="${v}">${label}</button>`)
+      .join('');
+
     $('#view').innerHTML = `
       <div class="page-head">
         <div><h2>会议管理</h2><p class="muted">共 ${data.total} 场会议</p></div>
         <div><button class="btn primary" data-act="new-meeting">+ 新建会议</button></div>
       </div>
+      <div class="filter-bar">
+        <div class="chips">${chips}</div>
+        <input id="mSearch" class="search-input" placeholder="搜索会议标题，回车确认" value="${esc(state.meetingFilter.keyword)}">
+      </div>
       <div class="card table-card">
         ${rows ? `<table>
           <thead><tr><th>会议</th><th>发起人</th><th>参会人</th><th>状态</th><th>转写</th></tr></thead>
-          <tbody>${rows}</tbody></table>` : '<div class="empty">还没有会议，点右上角新建一场</div>'}
+          <tbody>${rows}</tbody></table>` : '<div class="empty">没有符合条件的会议，调整筛选或新建一场</div>'}
       </div>`;
+
+    const search = $('#mSearch');
+    if (search) {
+      search.onkeydown = (e) => {
+        if (e.key !== 'Enter') return;
+        state.meetingFilter.keyword = search.value.trim();
+        renderMeetings();
+      };
+    }
   }
 
   /* ================= 会议详情 ================= */
@@ -338,6 +447,7 @@
       location.hash = '#meeting/' + id;
       renderDetail(m, minutes, todos, state.minutesVersions);
       if (m.hasTranscript) loadTranscript(m.id);
+      restoreAiProgress(m.id);
     } catch (e) {
       toast(e.message, 'err');
     }
@@ -347,6 +457,7 @@
     const actions = meetingActions(m, minutes);
     const minutesHtml = renderMinutes(minutes, versions);
     const todoHtml = renderMeetingTodos(todos);
+    const main = nextAction(m, minutes);
 
     $('#view').innerHTML = `
       <div class="page-head">
@@ -358,6 +469,10 @@
         </div>
         <div><button class="btn ghost" data-act="back-meetings">← 返回列表</button></div>
       </div>
+
+      ${main ? `<div class="status-banner">
+        <div><b>下一步：${esc(main.label)}</b><span>${esc(main.hint)}</span></div>
+      </div>` : ''}
 
       <div class="card">
         <div class="card-head">
@@ -386,12 +501,12 @@
       ${minutesHtml}
       ${todoHtml}
 
-      <div class="card">
-        <div class="card-head"><h3>转写全文</h3><span class="muted">${m.hasTranscript ? '来源：' + (m.audioName ? 'ASR' : '手工录入') : ''}</span></div>
+      <details class="card transcript-card">
+        <summary class="card-head"><h3>转写全文</h3><span class="muted">${m.hasTranscript ? '来源：' + (m.audioName ? 'ASR' : '手工录入') : '点击展开'}</span></summary>
         ${m.hasTranscript
           ? '<pre class="transcript" id="transcriptBox">加载中…</pre>'
           : '<div class="empty">还没有转写文本。上传录音后 AI 生成，或直接上传 txt 文字稿。</div>'}
-      </div>`;
+      </details>`;
 
     const input = $('#fileInput');
     if (input) {
@@ -400,10 +515,17 @@
         if (!file) return;
         const fd = new FormData();
         fd.append('file', file);
+        const meetingId = state.uploadId;
+        const meetingStatus = state.meeting ? state.meeting.status : '';
         try {
-          const r = await api('/api/meeting/' + state.uploadId + '/upload', { method: 'POST', body: fd });
-          toast('上传成功：' + r.originalName);
-          openMeeting(state.uploadId);
+          const r = await api('/api/meeting/' + meetingId + '/upload', { method: 'POST', body: fd });
+          await openMeeting(meetingId);
+          if (['FINISHED', 'MINUTES_PENDING'].includes(meetingStatus)) {
+            toast('上传成功，正在生成纪要…');
+            await startAi(meetingId);
+          } else {
+            toast('上传成功：' + r.originalName + '；结束会议后自动生成纪要');
+          }
         } catch (e) {
           toast(e.message, 'err');
         }
@@ -427,27 +549,72 @@
     return Number(minutes.createdBy) === Number(user.id);
   }
 
-  function meetingActions(m, minutes) {
-    let html = '';
+  /** 当前状态下的唯一下一步动作，详情页和工作台共用；无权限时返回 null */
+  function nextAction(m, minutes) {
+    if (!m || m.status === 'CANCELLED') return null;
     if (m.status === 'DRAFT') {
-      html += `<button class="btn" data-act="meeting-status" data-status="ONGOING" data-id="${m.id}">开始会议</button>`;
-      html += `<button class="btn danger" data-act="meeting-status" data-status="CANCELLED" data-id="${m.id}">取消会议</button>`;
+      if (!canEditMeeting(m)) return null;
+      return { label: '开始会议', act: 'meeting-status', status: 'ONGOING', hint: '会议尚未开始' };
     }
     if (m.status === 'ONGOING') {
-      html += `<button class="btn" data-act="meeting-status" data-status="FINISHED" data-id="${m.id}">结束会议</button>`;
+      if (!canEditMeeting(m)) return null;
+      return { label: '结束会议', act: 'meeting-status', status: 'FINISHED', hint: '结束后自动记录实际结束时间' };
     }
-    if (['DRAFT', 'ONGOING', 'FINISHED', 'MINUTES_PENDING'].includes(m.status)) {
-      html += `<button class="btn" data-act="upload-audio" data-id="${m.id}">${m.hasAudio ? '重新上传录音' : '上传录音/文字稿'}</button>`;
-      html += `<button class="btn primary" data-act="gen-ai" data-id="${m.id}">${m.status === 'MINUTES_PENDING' ? '重新生成纪要' : 'AI 生成纪要'}</button>`;
+    if (m.status === 'PUBLISHED') {
+      return { label: '查看待办', act: 'go-todos', hint: '纪要已发布，可继续跟踪待办执行' };
     }
-    if (minutes) {
-      if (minutes.confirmStatus === 'DRAFT' && canEditMinutes(m, minutes)) {
-        html += `<button class="btn ghost" data-act="edit-minutes" data-id="${minutes.id}">编辑纪要</button>`;
-      } else if (minutes.confirmStatus === 'PUBLISHED' && canCreateMinutes(m)) {
-        html += `<button class="btn ghost" data-act="new-minutes-version" data-id="${m.id}">新建纪要版本</button>`;
+    if (!minutes) {
+      if (!canEditMeeting(m)) return null;
+      if (m.hasTranscript || m.hasAudio) {
+        return { label: '生成纪要', act: 'gen-ai', hint: '已有录音或转写，可直接生成草稿' };
       }
-    } else if (canCreateMinutes(m) && ['DRAFT', 'ONGOING', 'FINISHED', 'MINUTES_PENDING', 'PUBLISHED'].includes(m.status)) {
-      html += `<button class="btn ghost" data-act="manual-minutes" data-id="${m.id}">手动写纪要</button>`;
+      return { label: '上传录音并生成', act: 'upload-audio', hint: '上传录音或文字稿后自动生成纪要' };
+    }
+    if (minutes.confirmStatus === 'DRAFT') {
+      if (!canEditMinutes(m, minutes)) return null;
+      return { label: '确认并发布纪要', act: 'publish-minutes', id: minutes.id, hint: '发布后会通知参会人，且版本只读' };
+    }
+    if (!canCreateMinutes(m)) return null;
+    return { label: '新建纪要版本', act: 'new-minutes-version', hint: '已发布版本只读，可基于它新建版本' };
+  }
+
+  /** 危险动作统一二次确认 */
+  function confirmDanger(title, message, onOk, okText = '确认') {
+    modal(title, `<div class="confirm-body">${esc(message)}</div>`, onOk, okText);
+  }
+
+  function meetingActions(m, minutes) {
+    const main = nextAction(m, minutes);
+    let html = '';
+    if (main) {
+      html += `<button class="btn primary" data-act="${main.act}" data-id="${main.id || m.id}"`
+        + (main.status ? ` data-status="${main.status}"` : '') + `>${main.label}</button>`;
+    }
+
+    const more = [];
+    if (canEditMeeting(m)) {
+      more.push(`<button class="btn sm ghost" data-act="edit-meeting" data-id="${m.id}">编辑会议信息</button>`);
+    }
+    if (['DRAFT', 'ONGOING', 'FINISHED', 'MINUTES_PENDING'].includes(m.status)
+        && (!main || main.act !== 'upload-audio')) {
+      more.push(`<button class="btn sm ghost" data-act="upload-audio" data-id="${m.id}">${m.hasAudio ? '重新上传录音' : '上传录音/文字稿'}</button>`);
+    }
+    if (minutes && minutes.confirmStatus === 'DRAFT' && canEditMinutes(m, minutes)) {
+      more.push(`<button class="btn sm ghost" data-act="edit-minutes" data-id="${minutes.id}">编辑纪要</button>`);
+    }
+    if (!minutes && canCreateMinutes(m)
+        && ['DRAFT', 'ONGOING', 'FINISHED', 'MINUTES_PENDING', 'PUBLISHED'].includes(m.status)) {
+      more.push(`<button class="btn sm ghost" data-act="manual-minutes" data-id="${m.id}">手动写纪要</button>`);
+    }
+    if (['FINISHED', 'MINUTES_PENDING'].includes(m.status) && (!main || main.act !== 'gen-ai')) {
+      more.push(`<button class="btn sm ghost" data-act="gen-ai" data-id="${m.id}">重新生成纪要</button>`);
+    }
+    if (['DRAFT', 'ONGOING'].includes(m.status)) {
+      more.push(`<button class="btn sm danger" data-act="meeting-status" data-status="CANCELLED" data-id="${m.id}">取消会议</button>`);
+    }
+    if (more.length) {
+      html += `<details class="action-more"><summary class="btn ghost">更多操作</summary>
+        <div class="action-more-menu">${more.join('')}</div></details>`;
     }
     return html;
   }
@@ -499,7 +666,6 @@
         ${newDraft ? `<div class="version-banner">正式版本 v${published.version} 已发布；v${minutes.version} 是待发布草稿，发布后作为新正式版本生效。</div>` : ''}
         ${minutesContentHtml(minutes)}
         ${editable && canEdit ? `<div class="actionbar">
-          <button class="btn primary sm" data-act="publish-minutes" data-id="${minutes.id}">发布纪要</button>
           <button class="btn sm" data-act="edit-minutes" data-id="${minutes.id}">编辑</button>
         </div>` : ''}
         ${!editable ? `<div class="minutes-readonly">该版本已发布，内容只读；如需调整请新建纪要版本。</div>` : ''}
@@ -595,51 +761,54 @@
     if (t.dispatchStatus === 'DRAFT') {
       if (!canConfirmDraft(t)) return '<span class="muted">等待组织者确认</span>';
       primary = `<button class="btn sm primary" data-act="dispatch-todo" data-id="${t.id}">确认派发</button>`;
-      more.push(['dispatch', '换人'], ['cancel', '忽略']);
+      more.push({ act: 'dispatch-todo', label: '换人' }, { act: 'todo-status', label: '忽略', status: 'CANCELLED' });
     } else if (t.status === 'PENDING') {
       if (assignee) {
         primary = `<button class="btn sm primary" data-act="todo-status" data-id="${t.id}" data-status="ACCEPTED">接单</button>`;
-        more.push(['cancel', '取消']);
+        more.push({ act: 'todo-status', label: '取消', status: 'CANCELLED' });
       } else if (manage) {
         primary = `<button class="btn sm" data-act="reassign-todo" data-id="${t.id}">改派</button>`;
-        more.push(['cancel', '取消']);
+        more.push({ act: 'todo-status', label: '取消', status: 'CANCELLED' });
       } else {
         return '<span class="muted">等待接单</span>';
       }
     } else if (t.status === 'ACCEPTED') {
       if (assignee) {
         primary = `<button class="btn sm primary" data-act="todo-status" data-id="${t.id}" data-status="DOING">开始</button>`;
-        more.push(['cancel', '取消']);
+        more.push({ act: 'todo-status', label: '取消', status: 'CANCELLED' });
       } else if (manage) {
         primary = `<button class="btn sm" data-act="reassign-todo" data-id="${t.id}">改派</button>`;
-        more.push(['cancel', '取消']);
+        more.push({ act: 'todo-status', label: '取消', status: 'CANCELLED' });
       } else {
         return '<span class="muted">已接单</span>';
       }
     } else if (t.status === 'DOING') {
       if (assignee) {
         primary = `<button class="btn sm primary" data-act="todo-status" data-id="${t.id}" data-status="DONE">完成</button>`;
-        more.push(['cancel', '取消']);
+        more.push({ act: 'todo-status', label: '取消', status: 'CANCELLED' });
       } else if (canManageTodo(t)) {
         primary = '<span class="muted">处理中</span>';
-        more.push(['cancel', '取消']);
+        more.push({ act: 'todo-status', label: '取消', status: 'CANCELLED' });
       } else {
         return '<span class="muted">处理中</span>';
       }
     } else if (t.status === 'OVERDUE') {
       if (assignee) {
         primary = `<button class="btn sm primary" data-act="todo-status" data-id="${t.id}" data-status="DONE">完成</button>`;
-        more.push(['cancel', '取消']);
+        more.push({ act: 'todo-status', label: '取消', status: 'CANCELLED' });
       } else if (manage) {
         primary = `<button class="btn sm" data-act="reassign-todo" data-id="${t.id}">改派</button>`;
-        more.push(['cancel', '取消']);
+        more.push({ act: 'todo-status', label: '取消', status: 'CANCELLED' });
       } else {
         return '<span class="muted">已逾期</span>';
       }
     }
 
     const moreHtml = more.length
-      ? `<button class="btn sm ghost" data-act="todo-more" data-id="${t.id}">更多</button>`
+      ? `<details class="row-more"><summary class="btn sm ghost">更多</summary>
+        <div class="row-more-menu">${more.map((a) =>
+          `<button class="btn sm ghost" data-act="${a.act}" data-id="${t.id}"${a.status ? ` data-status="${a.status}"` : ''}>${a.label}</button>`).join('')}
+        </div></details>`
       : '';
     return (primary ? primary + ' ' : '') + moreHtml;
   }
@@ -657,13 +826,45 @@
 
   /* ================= AI 生成 ================= */
 
+  const AI_RUNNING = new Set([
+    'QUEUED', 'TRANSCRIBING', 'SEGMENTING', 'EXTRACTING', 'MERGING', 'NORMALIZING'
+  ]);
+
+  function isAiRunning(status) {
+    return AI_RUNNING.has(status);
+  }
+
   async function startAi(id) {
     try {
+      const existing = await api('/api/ai/task/latest?meetingId=' + id).catch(() => null);
+      if (existing && isAiRunning(existing.status)) {
+        showAiProgress(existing.progress || 0, existing.stage || existing.status, '恢复进行中的任务…');
+        pollTask(existing.taskNo, id);
+        toast('已有任务进行中，正在恢复进度');
+        return;
+      }
       const task = await api('/api/ai/task?meetingId=' + id, { method: 'POST' });
       showAiProgress(0, 'QUEUED', '任务已创建，等待转写…');
       pollTask(task.taskNo, id);
     } catch (e) {
       toast(e.message, 'err');
+    }
+  }
+
+  /** 刷新或重新进入详情时，恢复最近一次 AI 任务的进度/失败提示 */
+  async function restoreAiProgress(id) {
+    try {
+      const t = await api('/api/ai/task/latest?meetingId=' + id);
+      if (!t) return;
+      if (isAiRunning(t.status)) {
+        showAiProgress(t.progress || 0, t.stage || t.status, '恢复进行中的任务…');
+        pollTask(t.taskNo, id);
+      } else if (t.status === 'FAILED') {
+        showAiProgress(t.progress || 0, t.stage || 'FAILED',
+          '上次生成失败：' + (t.errorMsg || '未知原因') + '；可用「重新生成纪要」重试，或改为手动写纪要');
+      }
+    } catch (e) {
+      /* 恢复失败不影响页面 */
     }
   }
 
@@ -746,9 +947,9 @@
         toast('会议信息已更新');
         await openMeeting(m.id);
       } else {
-        await api('/api/meeting', { method: 'POST', body: body });
-        toast('会议已创建');
-        await renderMeetings();
+        const newId = await api('/api/meeting', { method: 'POST', body: body });
+        toast('会议已创建，可点击「开始会议」');
+        await openMeeting(newId);
       }
     }, editing ? '保存' : '创建');
   }
@@ -980,7 +1181,7 @@
         <div class="editor-footer-note">${draftNote}</div>
       </div>
     `, async () => {
-      await saveMinutes(mode, true);
+      return saveMinutes(mode, true);
     }, '保存并发布', false, '<button type="button" class="btn ghost" id="mSaveDraft">仅保存草稿</button>');
 
     const modalEl = $('#modalRoot .modal');
@@ -1101,6 +1302,10 @@
   async function saveMinutes(mode, publishNow) {
     const m = state.meeting;
     if (!m) throw new Error('会议不存在');
+    if (publishNow) {
+      const count = (m.participantNames || []).length + 1;
+      if (!window.confirm(`发布后将通知约 ${count} 位参会人，且该版本只读。确认发布？`)) return false;
+    }
     const toastRoot = $('#toastRoot');
     if (toastRoot) toastRoot.innerHTML = '';
     const summary = $('#mSummary').value.trim();
@@ -1242,47 +1447,6 @@
     bindQuickDates();
   }
 
-  async function openTodoMore(todoId) {
-    let t;
-    try {
-      t = await api('/api/todo/' + todoId);
-    } catch (e) {
-      toast(e.message, 'err');
-      return;
-    }
-    const actions = [];
-    if (t.dispatchStatus === 'DRAFT') {
-      if (!canConfirmDraft(t)) {
-        toast('这条草稿需要会议组织者确认');
-        return;
-      }
-      actions.push(['dispatch', '换人 / 调整截止']);
-      actions.push(['cancel', '忽略这条草稿']);
-    } else if (t.status !== 'DONE' && t.status !== 'CANCELLED') {
-      if (canManageTodo(t)) actions.push(['reassign', '改派给其他人']);
-      if (canManageTodo(t) || isTodoAssignee(t)) actions.push(['cancel', '取消这条待办']);
-    }
-    if (!actions.length) {
-      toast('当前没有更多可执行的操作');
-      return;
-    }
-    modal('更多操作', `
-      <div class="dispatch-task"><div class="content">${esc(t.content)}</div><div class="sub">${esc(t.assigneeName || '待指派')} · ${todoDisplay(t)[0]}</div></div>
-      <div class="more-list">
-        ${actions.map((a) => `<button class="btn" data-more="${a[0]}">${a[1]}</button>`).join('')}
-      </div>
-    `, async () => {}, '关闭', true);
-    $$('#modalRoot [data-more]').forEach((b) => {
-      b.onclick = async () => {
-        const act = b.dataset.more;
-        closeModal();
-        if (act === 'dispatch') await openDispatchModal(todoId);
-        if (act === 'reassign') await openReassignModal(todoId);
-        if (act === 'cancel') await doTodoStatus(todoId, 'CANCELLED');
-      };
-    });
-  }
-
   async function openBatchConfirm(todos) {
     const drafts = (todos || []).filter((t) => t.dispatchStatus === 'DRAFT' && t.status !== 'CANCELLED');
     if (!drafts.length) {
@@ -1414,28 +1578,21 @@
 
     const summary = await api('/api/todo/summary?userId=' + user.id);
     state.todoSummary = summary;
-    const draftCount = user.role === 'ADMIN' ? (summary.draft || 0) : (summary.draftMine || 0);
-    if (!state.todoTab) {
-      if (draftCount > 0) state.todoTab = 'draft';
-      else if (summary.pending > 0) state.todoTab = 'pending';
-      else if (user.role !== 'ADMIN') state.todoTab = 'mine';
-      else state.todoTab = 'all';
-    }
-    if (state.todoTab === 'draft' && draftCount === 0) {
-      state.todoTab = summary.pending > 0 ? 'pending' : (user.role === 'ADMIN' ? 'all' : 'mine');
-    }
+    const draftCount = summary.draftMine || 0;
+    if (!state.todoTab) state.todoTab = 'mine';
+    if (state.todoTab === 'all' && !isManagerUser()) state.todoTab = 'mine';
 
     let url = '/api/todo/page?page=1&size=100&viewerId=' + user.id;
     if (state.todoTab === 'draft') {
-      url += '&dispatchStatus=DRAFT';
-      if (user.role !== 'ADMIN') url += '&creatorId=' + user.id;
-    } else if (state.todoTab === 'pending') {
-      url += '&assigneeId=' + user.id + '&dispatchStatus=DISPATCHED&status=PENDING';
+      url += '&creatorId=' + user.id;
     } else if (state.todoTab === 'mine') {
       url += '&assigneeId=' + user.id + '&dispatchStatus=DISPATCHED';
     }
     const data = await api(url);
-    const rows = (data.records || []).map((t) => `
+    const records = state.todoTab === 'mine'
+      ? (data.records || []).filter((t) => !['DONE', 'CANCELLED'].includes(t.status))
+      : (data.records || []);
+    const rows = records.map((t) => `
       <tr>
         <td>
           <div class="content">${esc(t.content)}</div>
@@ -1450,24 +1607,21 @@
       </tr>`).join('');
 
     const tabs = [
-      { key: 'draft', label: '待确认', count: draftCount, managerOnly: true },
-      { key: 'pending', label: '待我接收', count: summary.pending || 0 },
-      { key: 'mine', label: '我负责', count: (summary.pending || 0) + (summary.doing || 0) + (summary.done || 0) + (summary.overdue || 0) },
-      { key: 'all', label: '全部', count: summary.total || 0 }
+      {
+        key: 'mine', label: '待我处理',
+        count: (summary.pending || 0) + (summary.doing || 0) + (summary.overdue || 0)
+      },
+      { key: 'draft', label: '我发起的', count: draftCount },
+      { key: 'all', label: '全部', count: summary.total || 0, managerOnly: true }
     ];
     const tabsHtml = tabs
-      .filter((t) => {
-        if (!t.managerOnly) return true;
-        if (user.role === 'ADMIN') return true;
-        return isManagerUser() && t.count > 0;
-      })
+      .filter((t) => !t.managerOnly || isManagerUser())
       .map((t) => `<button class="tab${state.todoTab === t.key ? ' active' : ''}" data-act="todo-tab" data-tab="${t.key}">${t.label}<span class="tab-count">${t.count}</span></button>`)
       .join('');
 
     const emptyText = {
-      draft: '没有待确认的 AI 草稿。',
-      pending: '没有等待你接单的任务。',
-      mine: '你名下还没有已派发的任务。',
+      mine: '你没有待处理的任务。',
+      draft: '你还没有发起过待办。',
       all: '还没有待办。'
     }[state.todoTab] || '当前页签没有待办。';
 
@@ -1572,11 +1726,28 @@
 
   /* ================= 事件分发 ================= */
 
+  /** 把后端错误翻译成“原因 + 下一步” */
+  function friendlyError(err) {
+    const msg = err && err.message ? err.message : '操作失败';
+    if (msg.includes('已有生成任务')) return '已有任务进行中，正在为你恢复进度';
+    if (msg.includes('请先上传录音')) return '请先上传录音或文字稿，或改为手动写纪要';
+    if (msg.includes('请先结束会议')) return '请先结束会议，再发布纪要';
+    if (msg.includes('会议已取消')) return '会议已取消，不能再发布纪要';
+    if (msg.includes('只有')) return msg + '；可联系会议组织者或管理员处理';
+    return msg;
+  }
+
+  const WRITE_ACTS = new Set([
+    'meeting-status', 'publish-minutes', 'gen-ai', 'dispatch-todo', 'todo-status', 'scan-overdue'
+  ]);
+
   async function onViewClick(e) {
     const el = e.target.closest('[data-act]');
     if (!el) return;
     const act = el.dataset.act;
     const id = Number(el.dataset.id || 0);
+    const btn = el.tagName === 'BUTTON' ? el : null;
+    if (btn && WRITE_ACTS.has(act)) btn.disabled = true;
     try {
       switch (act) {
         case 'open-meeting':
@@ -1585,17 +1756,32 @@
         case 'back-meetings':
           await renderMeetings();
           break;
+        case 'meeting-filter':
+          state.meetingFilter.status = el.dataset.status || '';
+          await renderMeetings();
+          break;
         case 'new-meeting':
           openMeetingModal();
           break;
         case 'edit-meeting':
           openMeetingModal(state.meeting);
           break;
-        case 'meeting-status':
-          await api('/api/meeting/' + id + '/status?status=' + el.dataset.status + '&operatorId=' + user.id, { method: 'POST' });
-          toast('会议状态已更新');
-          await openMeeting(id);
+        case 'meeting-status': {
+          const target = el.dataset.status;
+          const run = async () => {
+            await api('/api/meeting/' + id + '/status?status=' + target + '&operatorId=' + user.id, { method: 'POST' });
+            toast(target === 'CANCELLED' ? '会议已取消' : '会议状态已更新');
+            await openMeeting(id);
+          };
+          if (target === 'CANCELLED') {
+            confirmDanger('取消会议', '取消后会议不再推进，已生成的纪要仍会保留。确认取消？', run, '确认取消');
+          } else if (target === 'FINISHED') {
+            confirmDanger('结束会议', '结束时间将自动记录且不可修改；已有纪要草稿会直接进入待确认。确认结束？', run, '确认结束');
+          } else {
+            await run();
+          }
           break;
+        }
         case 'upload-audio':
           state.uploadId = id;
           $('#fileInput').click();
@@ -1604,9 +1790,11 @@
           await startAi(id);
           break;
         case 'publish-minutes':
-          await api('/api/minutes/' + id + '/publish?userId=' + user.id, { method: 'POST' });
-          toast('纪要已发布，参会人已收到通知');
-          await openMeeting(state.meeting.id);
+          confirmDanger('发布纪要', '发布后会通知参会人，且该版本只读；如需调整只能新建版本。确认发布？', async () => {
+            await api('/api/minutes/' + id + '/publish?userId=' + user.id, { method: 'POST' });
+            toast('纪要已发布，参会人已收到通知');
+            await openMeeting(state.meeting.id);
+          }, '确认发布');
           break;
         case 'edit-minutes':
           openMinutesModal('edit');
@@ -1624,9 +1812,6 @@
         case 'reassign-todo':
           await openReassignModal(id);
           break;
-        case 'todo-more':
-          await openTodoMore(id);
-          break;
         case 'todo-tab':
           state.todoTab = el.dataset.tab;
           await renderTodos();
@@ -1641,9 +1826,16 @@
         case 'create-todo':
           openCreateTodoModal();
           break;
-        case 'todo-status':
-          await doTodoStatus(id, el.dataset.status);
+        case 'todo-status': {
+          const status = el.dataset.status;
+          if (status === 'CANCELLED') {
+            confirmDanger('取消待办', '取消后负责人将不再看到这条任务，且不可恢复。确认取消？',
+              () => doTodoStatus(id, status), '确认取消');
+          } else {
+            await doTodoStatus(id, status);
+          }
           break;
+        }
         case 'scan-overdue': {
           const r = await api('/api/todo/scan-overdue', { method: 'POST' });
           toast('扫描完成，' + r.count + ' 条待办转为逾期');
@@ -1675,7 +1867,9 @@
           break;
       }
     } catch (err) {
-      toast(err.message, 'err');
+      toast(friendlyError(err), 'err');
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -1702,13 +1896,14 @@
     if (hash.indexOf('meeting/') === 0) {
       await openMeeting(Number(hash.split('/')[1]));
     } else {
-      await setView(hash || 'meetings');
+      await setView(hash || 'home');
     }
     refreshUnread();
     setInterval(refreshUnread, 30000);
   }
 
   async function setView(view) {
+    if (view === 'home') return renderHome();
     if (view === 'meetings') return renderMeetings();
     if (view === 'todos') return renderTodos();
     if (view === 'org') return renderOrg();
