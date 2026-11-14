@@ -242,6 +242,8 @@
 
 **2026-11-14 17:12 演示环境恢复**：启动最新 jar；`/api/health` 返回 `code=0`、`db=11`；完成会议/待办/组织/消息四页、会议详情、新建会议弹窗的页面最小回归，控制台无报错。
 
+**2026-11-14 项目速览**：新增 `docs/项目速览.md`，基于 ai-context 与源码做独立上手总结；核对 81 个 Java 文件、39 个接口映射、11 张表、1719 行 `app.js`；`/api/health` 返回 `code=0`、`db=11`；未改业务代码。
+
 1. **2026-11-14 文档任务（本次）**：创建 `docs/ai-context/` 六份文档；只读盘点源码、数据库、接口、测试目录；未改业务代码。
 2. **2026-11-14 会议时间/地点**：`MeetingService.create/update/changeStatus`、`MeetingController.update`、`app.js` 统一会议弹窗/本地时间/结束时间提示/编辑入口/列表时间范围/静态版本；`README.md`、`docs/答辩稿.md` 同步说明。
 3. **2026-11-14 手动纪要增强**：`MinutesSummaryAiService`、`PromptTemplates.summaryExtractSystem`、`MinutesController.extract`、`app.js` 摘要 AI 按钮；支持摘要 → 议题/决策/待办，不落库。
