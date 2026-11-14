@@ -1425,7 +1425,7 @@
       state.todoTab = summary.pending > 0 ? 'pending' : (user.role === 'ADMIN' ? 'all' : 'mine');
     }
 
-    let url = '/api/todo/page?page=1&size=100';
+    let url = '/api/todo/page?page=1&size=100&viewerId=' + user.id;
     if (state.todoTab === 'draft') {
       url += '&dispatchStatus=DRAFT';
       if (user.role !== 'ADMIN') url += '&creatorId=' + user.id;
@@ -1592,7 +1592,7 @@
           openMeetingModal(state.meeting);
           break;
         case 'meeting-status':
-          await api('/api/meeting/' + id + '/status?status=' + el.dataset.status, { method: 'POST' });
+          await api('/api/meeting/' + id + '/status?status=' + el.dataset.status + '&operatorId=' + user.id, { method: 'POST' });
           toast('会议状态已更新');
           await openMeeting(id);
           break;

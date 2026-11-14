@@ -37,8 +37,9 @@ public class TodoController {
             @RequestParam(required = false) String dispatchStatus,
             @RequestParam(required = false) Long meetingId,
             @RequestParam(required = false) Long creatorId,
-            @RequestParam(required = false) String keyword) {
-        return Result.ok(todoService.page(page, size, assigneeId, status, dispatchStatus, meetingId, creatorId, keyword));
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Long viewerId) {
+        return Result.ok(todoService.page(page, size, assigneeId, status, dispatchStatus, meetingId, creatorId, keyword, viewerId));
     }
 
     @GetMapping("/summary")
@@ -58,14 +59,16 @@ public class TodoController {
     }
 
     @PutMapping("/{id}")
-    public Result<Void> update(@PathVariable Long id, @RequestBody @Valid TodoForm form) {
-        todoService.update(id, form);
+    public Result<Void> update(@PathVariable Long id, @RequestBody @Valid TodoForm form,
+                               @RequestParam(required = false) Long operatorId) {
+        todoService.update(id, form, operatorId);
         return Result.ok();
     }
 
     @DeleteMapping("/{id}")
-    public Result<Void> delete(@PathVariable Long id) {
-        todoService.delete(id);
+    public Result<Void> delete(@PathVariable Long id,
+                               @RequestParam(required = false) Long operatorId) {
+        todoService.delete(id, operatorId);
         return Result.ok();
     }
 

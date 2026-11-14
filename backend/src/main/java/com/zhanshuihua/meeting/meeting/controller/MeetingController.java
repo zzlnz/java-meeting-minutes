@@ -56,14 +56,16 @@ public class MeetingController {
     }
 
     @DeleteMapping("/{id}")
-    public Result<Void> delete(@PathVariable Long id) {
-        meetingService.delete(id);
+    public Result<Void> delete(@PathVariable Long id,
+                               @RequestParam(required = false) Long operatorId) {
+        meetingService.delete(id, operatorId);
         return Result.ok();
     }
 
     @PostMapping("/{id}/status")
-    public Result<Void> changeStatus(@PathVariable Long id, @RequestParam String status) {
-        meetingService.changeStatus(id, status);
+    public Result<Void> changeStatus(@PathVariable Long id, @RequestParam String status,
+                                     @RequestParam(required = false) Long operatorId) {
+        meetingService.changeStatus(id, status, operatorId);
         return Result.ok();
     }
 

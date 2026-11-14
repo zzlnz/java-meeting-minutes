@@ -51,8 +51,22 @@ public class TodoService {
     private final AuditService auditService;
 
     public PageResult<TodoVO> page(long page, long size, Long assigneeId, String status,
-                                   String dispatchStatus, Long meetingId, Long creatorId, String keyword) {
+                                   String dispatchStatus, Long meetingId, Long creatorId, String keyword,
+                                   Long viewerId) {
         var qw = Wrappers.<TodoItem>lambdaQuery();
+        if (viewerId != null) {
+            SysUser viewer = userMapper.selectById(viewerId);
+            if (viewer == null) {
+                throw new BizException(401, "操作人不存在");
+            }
+            boolean manager = "ADMIN".equals(viewer.getRole()) || "MANAGER".equals(viewer.getRole());
+            if (!manager) {
+                // 普通员工只能看到与自己相关的待办：负责人、创建人或派发人
+                qw.and(w -> w.eq(TodoItem::getAssigneeId, viewerId)
+                        .or().eq(TodoItem::getCreatorId, viewerId)
+                        .or().eq(TodoItem::getDispatcherId, viewerId));
+            }
+        }
         if (assigneeId != null) {
             qw.eq(TodoItem::getAssigneeId, assigneeId);
         }
@@ -170,8 +184,9 @@ public class TodoService {
         return t.getId();
     }
 
-    public void update(Long id, TodoForm form) {
+    public void update(Long id, TodoForm form, Long operatorId) {
         TodoItem t = get(id);
+        checkManagePermission(t, operatorId);
         if ("DONE".equals(t.getStatus())) {
             throw new BizException("已完成的待办不能修改");
         }
@@ -193,8 +208,9 @@ public class TodoService {
         todoMapper.updateById(t);
     }
 
-    public void delete(Long id) {
+    public void delete(Long id, Long operatorId) {
         TodoItem t = get(id);
+        checkManagePermission(t, operatorId);
         if (!"CANCELLED".equals(t.getStatus()) && !"PENDING".equals(t.getStatus())) {
             throw new BizException("只有待接收或已取消的待办可以删除");
         }
@@ -300,7 +316,7 @@ public class TodoService {
         boolean owner = Objects.equals(t.getCreatorId(), operatorId)
                 || Objects.equals(t.getDispatcherId(), operatorId);
         if (!admin && !owner) {
-            throw new BizException(403, "只有管理员、创建人或派发人可以改派/取消");
+            throw new BizException(403, "只有管理员、创建人或派发人可以执行该操作");
         }
     }
 

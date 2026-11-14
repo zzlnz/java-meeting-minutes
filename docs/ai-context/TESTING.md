@@ -125,9 +125,9 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | T-25 | AI 关闭/模型失败降级 | 停 Ollama 或 `ai.enabled=false` | 任务 FAILED，业务仍可用 | 历史设计验证；最近未复跑 | 未验证 | `LlmClient` 异常路径 |
 | T-26 | 自动化测试 | `mvn test` | 有测试类并通过 | `src/test` 为空；项目没有测试源码 | **未执行/未覆盖** | `find backend/src/test` 无结果 |
 | T-27 | Git 追溯 | `git log --oneline` | 有提交历史 | 2026-11-14 已初始化 `main`，基线提交 `0a356b0`；历史起点晚于项目早期改动 | 通过（当前） | `git status` / `git log` |
-| T-28 | 会议权限负向（删除/状态） | 直接调用 `DELETE` / `status` 不带用户 | 应 403 | 当前代码无 userId 参数，无法校验 | **未实现/未测** | `MeetingController` |
-| T-29 | 待办更新/删除权限 | 直接 `PUT/DELETE /api/todo/{id}` | 非本人应 403 | 当前代码无权限校验 | **未实现/未测** | `TodoController` |
-| T-30 | 部门数据范围 | 普通员工打开待办“全部” | 只应看到本人/本部门 | 当前 `page` 默认全量；前端 all 无过滤 | **未实现/未测** | `TodoService.page`、`renderTodos` |
+| T-28 | 会议权限负向（删除/状态） | `DELETE` / `status` 不带或带错误 `operatorId` | 缺少操作人 400；非组织者 403 | 2026-11-14 19:25 实测：无 `operatorId` → `code=400 缺少操作人`；EMPLOYEE 4 操作 organizer=1 的会议 10 → `code=403`；组织者 4 对临时会议 14 开始/取消成功，非组织者 6 改状态/删除 → 403，组织者删除成功、随后查询 404 | 通过（当前运行） | `MeetingController`、`MeetingService` |
+| T-29 | 待办更新/删除权限 | `PUT/DELETE /api/todo/{id}` 不带或带错误 `operatorId` | 缺少操作人 401；非本人 403 | 2026-11-14 19:25 实测：待办 27（creator=1）无 `operatorId` → `code=401 操作人不存在`；EMPLOYEE 4 → `code=403`；临时待办 28 由创建人 4 更新/删除成功，删除后查询 404 | 通过（当前运行） | `TodoController`、`TodoService` |
+| T-30 | 数据范围 | 普通员工打开待办“全部” | 只应看到本人相关 | 2026-11-14 19:25 实测：不传 `viewerId` 全量 24；EMPLOYEE 王五(4) 6 条且全部为负责人/创建人/派发人；刘洋(6)、丁总(8) 0 条；ADMIN(1)、MANAGER(2) 24 条。部门范围未实现 | 通过（当前运行） | `TodoService.page`、`renderTodos` |
 | T-31 | 页面最小回归 | 打开 `/app.html`，依次切会议/待办/组织/消息；开会详情；点新建会议 | 四页可渲染；详情显示时间/地点；新建弹窗无结束时间输入、开始时间本地 | 2026-11-14 17:12–17:15 实际点测：四页正常；会议 12 详情显示 `08:46`/结束“未记录”/地点“会议室”；新建弹窗开始时间 `2026-11-14T17:12`、结束输入 0 个；取消可关闭；控制台无报错 | 通过（当前运行） | 浏览器快照、`bu.js` 输入值、`bu.console_messages()` |
 | T-32 | 核心读接口 | `GET /api/meeting/page`、`/api/dept/tree`、`/api/todo/summary?userId=1`、`/api/notify/unread-count?userId=1` | 均 `code=0`，数据非空/结构正确 | 实际：会议 `total=7`；部门树 2 个根；待办汇总 `draft=4,total=20`；未读 2 | 通过（当前运行） | 接口 JSON 响应 |
 
@@ -209,7 +209,7 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 - **已验证**：数据库结构、构建产物、会议 11 自动结束时间、AI 任务成功落库、AI 待办草稿状态、当前数据的一致性；2026-11-14 17:12 健康检查、四页页面和新建会议弹窗回归。
 - **历史手工验证但未回归**：会议权限/地点、手动纪要、摘要 AI、待办派发/改派/批量、站内信。
 - **未验证**：AI 模型不可用降级、并发、性能、真实多人会议准确率。
-- **未实现/未测**：自动化测试、Git 追溯、会议删除/状态权限、待办更新/删除权限、部门数据范围。
+- **未实现/未测**：自动化测试、Git 追溯、部门级数据范围（当前只按本人相关收窄）、上传接口权限。
 - **当前阻塞**：无；8080 已启动。服务为本地进程，终端/机器重启后需要重新启动。
 
 > 任何后续 Agent 修改代码后，至少补做第 7.1 节；涉及对应模块时补做 7.2–7.4。测试结果更新到本文件，不要只写在聊天记录里。

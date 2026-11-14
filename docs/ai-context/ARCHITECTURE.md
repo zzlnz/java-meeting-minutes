@@ -348,8 +348,8 @@ erDiagram
 | `GET` | `/api/meeting/{id}` | — | 详情（含参会人、录音/转写标记） |
 | `POST` | `/api/meeting` | `MeetingForm`；可选 query `organizerId` | 创建；`endTime` 被强制置 `NULL`，状态 `DRAFT` |
 | `PUT` | `/api/meeting/{id}?userId=` | `MeetingForm` | 编辑；ADMIN/组织者；`PUBLISHED` 禁止；结束时间忽略 |
-| `DELETE` | `/api/meeting/{id}` | — | 仅 `DRAFT` / `CANCELLED`；**当前无用户权限参数** |
-| `POST` | `/api/meeting/{id}/status?status=` | `status` | 状态机流转；**当前无用户权限参数** |
+| `DELETE` | `/api/meeting/{id}?operatorId=` | — | 仅 `DRAFT` / `CANCELLED`；ADMIN/组织者 |
+| `POST` | `/api/meeting/{id}/status?status=&operatorId=` | `status` | 状态机流转；ADMIN/组织者 |
 | `POST` | `/api/meeting/{id}/upload` | multipart `file` | mp3/m4a/wav/aac/amr/txt；txt 直接写 `transcript` |
 | `GET` | `/api/meeting/{id}/transcript` | — | 单独返回转写全文，避免列表携带大字段 |
 
@@ -369,12 +369,12 @@ erDiagram
 
 | 方法 | 路径 | 参数/请求体 | 说明 |
 |---|---|---|---|
-| `GET` | `/api/todo/page` | `page,size,assigneeId,status,dispatchStatus,meetingId,creatorId,keyword` | **默认无用户范围过滤** |
+| `GET` | `/api/todo/page` | `page,size,assigneeId,status,dispatchStatus,meetingId,creatorId,keyword,viewerId` | 传 `viewerId` 时普通员工只看本人相关（负责人/创建人/派发人），ADMIN/MANAGER 全量；不传不过滤 |
 | `GET` | `/api/todo/summary?userId=` | — | `draft/draftMine/pending/doing/done/overdue/total` |
 | `GET` | `/api/todo/{id}` | — | 详情 |
 | `POST` | `/api/todo?creatorId=` | `TodoForm` | `dispatchNow=true` 时插入后立即派发 |
-| `PUT` | `/api/todo/{id}` | `TodoForm` | 更新；**当前无权限校验** |
-| `DELETE` | `/api/todo/{id}` | — | 只有 `PENDING/CANCELLED` 可删；**当前无权限校验** |
+| `PUT` | `/api/todo/{id}?operatorId=` | `TodoForm` | 更新；ADMIN/创建人/派发人 |
+| `DELETE` | `/api/todo/{id}?operatorId=` | — | 只有 `PENDING/CANCELLED` 可删；ADMIN/创建人/派发人 |
 | `POST` | `/api/todo/{id}/dispatch?operatorId=` | `{assigneeId,dueTime}` | 仅 `DRAFT`；创建人/ADMIN 可确认 |
 | `POST` | `/api/todo/{id}/reassign?operatorId=` | `{assigneeId,dueTime}` | 已派发可改派，重置 `PENDING` |
 | `POST` | `/api/todo/dispatch-batch?operatorId=` | `[{id,assigneeId,dueTime}]` | 批量确认派发 |

@@ -130,8 +130,9 @@ public class MeetingService {
         }
     }
 
-    public void delete(Long id) {
+    public void delete(Long id, Long operatorId) {
         Meeting m = getMeeting(id);
+        checkManagePermission(m, operatorId);
         if (!"DRAFT".equals(m.getStatus()) && !"CANCELLED".equals(m.getStatus())) {
             throw new BizException("只有草稿或已取消的会议可以删除");
         }
@@ -173,8 +174,9 @@ public class MeetingService {
         return value.trim();
     }
 
-    public void changeStatus(Long id, String target) {
+    public void changeStatus(Long id, String target, Long operatorId) {
         Meeting m = getMeeting(id);
+        checkManagePermission(m, operatorId);
         Set<String> allowed = TRANSITIONS.getOrDefault(m.getStatus(), Set.of());
         if (!allowed.contains(target)) {
             throw new BizException("状态不允许从 " + m.getStatus() + " 变为 " + target);
