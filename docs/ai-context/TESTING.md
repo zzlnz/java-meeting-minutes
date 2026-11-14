@@ -155,6 +155,7 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | T-45 | 组织编辑与删除 | 创建临时部门→改名称/排序并清空负责人→普通员工改→删除 | 负责人可清空；非 ADMIN 403；删除成功 | 2026-11-14 20:24 实测：部门 11 更新后 `leader=None`、`sort=9`；`operatorId=4` 更新 → 403；删除成功 | 通过（当前运行） | `DeptService.update/delete` |
 | T-46 | 全链路（真实解析） | 临时会议 21 上传 txt → 解析 → 派发 → 通知 | 纪要/议题/决策结构化；待办自动分配；派发后收到站内信 | 2026-11-14 20:23 实测：任务 `SUCCESS`（12.7s）；纪要 `AI/DRAFT`，摘要含结论，议题/决策各 1 条；AI 待办自动分配陈志强；派发王五后 `TODO_ASSIGNED bizId=33`；页面显示文件「已解析」、AI 摘要、待办负责人王五 | 通过（当前运行） | `FileService.parse` → `AiTaskRunner` → `TodoService.dispatch` → `NotifyService` |
 | T-47 | 异步任务事务触发 | 解析接口在事务内创建任务 | 事务提交后任务开始执行 | 修复前任务一直 `QUEUED`、`startedAt=null`；改为 `afterCommit` 触发后 3 秒进入 `EXTRACTING`，12.7 秒 `SUCCESS` | 通过（当前运行） | `AiTaskService.trigger` |
+| T-48 | 录音全链路（ASR） | 临时会议 22 上传 mp3 → 解析 | ASR 转写 + 结构化纪要 + 待办草稿 | 2026-11-14 20:26 实测：任务 `SUCCESS`（26.6s，含 TRANSCRIBING）；文件 `AUDIO/SUCCESS`；会议 `DRAFT` 且 `hasTranscript=true`；纪要 `AI/DRAFT`，摘要 200+ 字、议题 2、决策 2；待办 4 条 `AI/DRAFT`。会议无参会人，姓名不在白名单，故待办待指派（符合人名白名单规则） | 通过（当前运行） | `FileService.parse` → `TranscribeService` → `MinutesPipeline` |
 
 ## 5. 历史 AI 评测（不是本次回归）
 
