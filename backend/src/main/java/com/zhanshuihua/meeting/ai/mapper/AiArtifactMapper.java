@@ -1,0 +1,7 @@
+package com.zhanshuihua.meeting.ai.mapper;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.zhanshuihua.meeting.ai.entity.AiArtifact;
+
+public interface AiArtifactMapper extends BaseMapper<AiArtifact> {
+}

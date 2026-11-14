@@ -1,0 +1,34 @@
+# macOS
+.DS_Store
+
+# Java / Maven build output
+backend/target/
+*.class
+*.jar
+
+# Runtime uploads (may contain meeting recordings; never commit)
+backend/uploads/
+
+# Local secrets / local config (tracked examples only)
+backend/application-local.yml
+backend/src/main/resources/application-local.yml
+*.local.yml
+db/*.local.sql
+start.local.sh
+.env
+.env.*
+
+# IDE / editor
+.idea/
+*.iml
+.vscode/
+
+# Logs / temp
+*.log
+backend/nohup.out
+asr_test.txt
+demo.txt
+meeting.txt
+
+# Unknown local scratch / generated directory
+{{pkgetc}}/

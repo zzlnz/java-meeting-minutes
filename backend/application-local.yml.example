@@ -1,0 +1,5 @@
+# 复制为 backend/application-local.yml（该文件不提交到 Git）
+# 把 <LOCAL_DB_PASSWORD> 替换成本机 meeting 账号的数据库密码。
+spring:
+  datasource:
+    password: <LOCAL_DB_PASSWORD>

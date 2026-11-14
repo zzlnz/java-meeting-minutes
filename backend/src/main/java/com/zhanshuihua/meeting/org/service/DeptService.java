@@ -1,0 +1,135 @@
+package com.zhanshuihua.meeting.org.service;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.zhanshuihua.meeting.common.BizException;
+import com.zhanshuihua.meeting.org.dto.DeptForm;
+import com.zhanshuihua.meeting.org.dto.DeptTreeVO;
+import com.zhanshuihua.meeting.org.entity.SysDept;
+import com.zhanshuihua.meeting.org.entity.SysUser;
+import com.zhanshuihua.meeting.org.mapper.SysDeptMapper;
+import com.zhanshuihua.meeting.org.mapper.SysUserMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+@Service
+@RequiredArgsConstructor
+public class DeptService {
+
+    private final SysDeptMapper deptMapper;
+    private final SysUserMapper userMapper;
+
+    /**
+     * 一次性查出全部部门，在内存里拼树。部门数量是几十级别，不值得递归查库。
+     */
+    public List<DeptTreeVO> tree() {
+        List<SysDept> depts = deptMapper.selectList(
+                Wrappers.<SysDept>lambdaQuery()
+                        .orderByAsc(SysDept::getSortOrder)
+                        .orderByAsc(SysDept::getId));
+
+        Set<Long> leaderIds = depts.stream()
+                .map(SysDept::getLeaderId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(HashSet::new));
+
+        Map<Long, String> leaderNames = leaderIds.isEmpty()
+                ? Collections.emptyMap()
+                : userMapper.selectBatchIds(leaderIds).stream()
+                        .collect(Collectors.toMap(SysUser::getId, SysUser::getName, (a, b) -> a));
+
+        Map<Long, DeptTreeVO> voMap = new LinkedHashMap<>();
+        for (SysDept d : depts) {
+            DeptTreeVO vo = new DeptTreeVO();
+            vo.setId(d.getId());
+            vo.setParentId(d.getParentId());
+            vo.setName(d.getName());
+            vo.setLeaderId(d.getLeaderId());
+            vo.setLeaderName(d.getLeaderId() == null ? null : leaderNames.get(d.getLeaderId()));
+            vo.setSortOrder(d.getSortOrder());
+            voMap.put(vo.getId(), vo);
+        }
+
+        List<DeptTreeVO> roots = new ArrayList<>();
+        for (DeptTreeVO vo : voMap.values()) {
+            Long pid = vo.getParentId();
+            if (pid == null || pid == 0L || !voMap.containsKey(pid)) {
+                roots.add(vo);
+            } else {
+                voMap.get(pid).getChildren().add(vo);
+            }
+        }
+        return roots;
+    }
+
+    public Long create(DeptForm form) {
+        Long parentId = form.getParentId() == null ? 0L : form.getParentId();
+        if (parentId != 0L && deptMapper.selectById(parentId) == null) {
+            throw new BizException("上级部门不存在");
+        }
+        SysDept d = new SysDept();
+        d.setParentId(parentId);
+        d.setName(form.getName().trim());
+        d.setLeaderId(form.getLeaderId());
+        d.setSortOrder(form.getSortOrder() == null ? 0 : form.getSortOrder());
+        d.setStatus(form.getStatus() == null ? 1 : form.getStatus());
+        deptMapper.insert(d);
+        return d.getId();
+    }
+
+    public void update(Long id, DeptForm form) {
+        SysDept d = deptMapper.selectById(id);
+        if (d == null) {
+            throw new BizException(404, "部门不存在");
+        }
+        if (form.getParentId() != null && form.getParentId() != 0L) {
+            if (form.getParentId().equals(id)) {
+                throw new BizException("上级部门不能是自己");
+            }
+            if (deptMapper.selectById(form.getParentId()) == null) {
+                throw new BizException("上级部门不存在");
+            }
+            d.setParentId(form.getParentId());
+        }
+        if (StringUtils.hasText(form.getName())) {
+            d.setName(form.getName().trim());
+        }
+        if (form.getLeaderId() != null) {
+            d.setLeaderId(form.getLeaderId());
+        }
+        if (form.getSortOrder() != null) {
+            d.setSortOrder(form.getSortOrder());
+        }
+        if (form.getStatus() != null) {
+            d.setStatus(form.getStatus());
+        }
+        deptMapper.updateById(d);
+    }
+
+    public void delete(Long id) {
+        if (deptMapper.selectById(id) == null) {
+            throw new BizException(404, "部门不存在");
+        }
+        Long children = deptMapper.selectCount(
+                Wrappers.<SysDept>lambdaQuery().eq(SysDept::getParentId, id));
+        if (children != null && children > 0) {
+            throw new BizException("该部门下还有子部门，不能删除");
+        }
+        Long users = userMapper.selectCount(
+                Wrappers.<SysUser>lambdaQuery().eq(SysUser::getDeptId, id));
+        if (users != null && users > 0) {
+            throw new BizException("该部门下还有员工，不能删除");
+        }
+        deptMapper.deleteById(id);
+    }
+}

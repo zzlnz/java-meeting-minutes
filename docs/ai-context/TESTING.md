@@ -1,0 +1,215 @@
+# 测试文档（TESTING）
+
+> 快照日期：2026-11-14
+> 原则：**只记录实际执行过的结果；未执行、无法执行、仅代码推断的，分别标注，绝不写成“通过”。**
+
+## 1. 测试环境
+
+| 项 | 值 |
+|---|---|
+| 机器 | MacBook Pro / Apple Silicon（现有评测记录为 M1 Pro 32GB） |
+| 操作系统 | macOS |
+| JDK | Java 17 |
+| 构建 | Maven（项目提供 `mvn` 命令；历史构建使用 `-DskipTests package`） |
+| 数据库 | MySQL 8.4，库 `meeting_ai`，当前实际 11 张表 |
+| 后端 | Spring Boot 3.3.5，端口 8080 |
+| 前端 | 原生 HTML/CSS/JS，浏览器访问 `http://localhost:8080/app.html` |
+| ASR | `mlx-community/whisper-large-v3-turbo`（`ai.asr.provider=whisper`） |
+| LLM | Ollama `qwen3.5:9b`（`http://127.0.0.1:11434`） |
+| 测试数据 | 演示录音 `会议录音.mp3`（70.7 秒，单人朗读）；当前数据库另有工作数据 |
+| 自动化测试 | **无**：`backend/src/test` 为空 |
+
+## 2. 测试工具与命令
+
+### 2.1 构建
+
+```bash
+cd "/Users/zhanshuihua/Desktop/javaee期末大作业/backend"
+mvn -s /tmp/maven-settings.xml -B -DskipTests package
+```
+
+说明：`-DskipTests` 只编译、不跑测试；项目当前没有测试源码。
+
+### 2.2 前端语法
+
+```bash
+cd "/Users/zhanshuihua/Desktop/javaee期末大作业"
+node --check backend/src/main/resources/static/app.js
+```
+
+### 2.3 服务健康
+
+```bash
+curl -s http://localhost:8080/api/health
+```
+
+期望：`{"code":0,"message":"ok","data":{"app":"meeting-ai","time":"...","db":11}}`。
+
+> 2026-11-14 17:10 前检查：8080 无监听；17:10 启动最新 jar 后恢复，17:12 健康检查通过，见 T-16。
+
+### 2.4 数据库只读检查
+
+```bash
+mysql -umeeting -p meeting_ai
+```
+
+进入后执行：
+
+```sql
+SHOW TABLES;
+SELECT COUNT(*) FROM meeting;
+SELECT COUNT(*) FROM meeting_minutes;
+SELECT COUNT(*) FROM todo_item;
+SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
+```
+
+不要把密码写进脚本/文档；交互式输入。
+
+### 2.5 API 手工点测
+
+- 用 `curl` 或浏览器开发者工具；登录后用返回的 `UserVO.id` 作为 `userId` / `operatorId`。
+- 业务错误通常返回 HTTP 200 + `code != 0`；判断 `code`，不要只看 HTTP 状态。
+- 测试数据用临时会议/待办，记录 ID；清理时只删除自己创建的记录。
+
+## 3. 测试范围
+
+| 范围 | 是否覆盖 | 说明 |
+|---|---|---|
+| 登录（BCrypt） | 手工 | 登录页/演示页 |
+| 组织架构 CRUD | 手工 | 部门树、员工分页 |
+| 会议创建/编辑/状态 | 手工 + 数据 | 时间、地点、参会人 |
+| 手动纪要 | 手工 | 摘要/议题/决策/待办、草稿/发布/版本 |
+| 摘要 AI 识别 | 手工 | 只填表单、不落库 |
+| AI 流水线 | 历史 + 数据 | 4 条 `ai_task SUCCESS` |
+| 待办派发/执行 | 手工 | 草稿、派发、接单、开始、完成、改派 |
+| 通知/审计 | 手工 + 数据 | 站内信、`operation_log` |
+| 自动化回归 | 未覆盖 | 无测试源码 |
+| 权限负向 | 部分 | 会议编辑 403；删除/状态/待办更新等缺口未系统覆盖 |
+| 性能/并发 | 未覆盖 | 无压测；AI 线程池未做并发验证 |
+
+## 4. 测试用例与结果
+
+> 状态定义：
+> - **通过（历史手工）**：此前构建上实际点测成功，最近构建后未复跑；
+> - **通过（当前数据）**：当前数据库/构建产物能直接证明；
+> - **部分通过**：主路径通过但有异常/未覆盖分支；
+> - **未执行**：本次未跑；
+> - **失败/阻塞**：实际失败或环境不可用。
+
+| ID | 用例 | 步骤/输入 | 期望 | 实际结果 | 状态 | 证据 |
+|---|---|---|---|---|---|---|
+| T-01 | 后端构建 | `mvn -DskipTests package` | BUILD SUCCESS，生成 jar | 历史构建成功；最新 jar 时间约 2026-11-14 08:31 | 通过（历史） | `backend/target/meeting-ai-0.0.1-SNAPSHOT.jar` |
+| T-02 | 前端语法 | `node --check app.js` | 无语法错误 | 历史通过 | 通过（历史） | 命令输出 |
+| T-03 | 数据库结构 | `SHOW TABLES` | 11 张表；核心字段存在 | 实际 11 张；`meeting.start_time NOT NULL`、`end_time NULL`、`todo_item.dispatch_status` 存在 | 通过（当前数据） | `information_schema` 查询 |
+| T-04 | 新建会议不填结束时间 | 打开新建会议 | 无结束时间输入框；提示自动记录；提交后 `end_time=NULL`、`status=DRAFT` | 历史 UI 点测通过；代码 `create` 强制 null | 通过（历史） | `app.js openMeetingModal`、`MeetingService.create` |
+| T-05 | 结束会议自动记录 | 创建临时会议 → 开始 → 结束 | `end_time` = 点击结束的实际时间；详情显示 | 历史临时会议 `end_time=08:32:44`；当前会议 11 `end_time=08:38:33` | 通过（当前数据） | `meeting` 表会议 11 |
+| T-06 | 开始时间本地时区 | 新建会议默认开始时间 | 本地时间（如 08:32），不是 UTC（00:32） | 历史 UI 默认 `08:32`；当前会议 11/12 为 `08:38`/`08:46`；会议 10 为 `00:37`（异常历史数据） | 部分通过 | `app.js localDateTimeValue`；`meeting` 表 |
+| T-07 | 非组织者改会议 | `PUT /api/meeting/1?userId=2`（2 非组织者） | 403/业务错误；不改数据 | 历史 API 实测返回 403 | 通过（历史） | 历史接口响应 |
+| T-08 | 开始时间晚于实际结束 | 编辑已结束会议，start 晚于 end | 400/业务错误 | 历史 API 实测返回 400 | 通过（历史） | `MeetingService.update` |
+| T-09 | 地点清空 | 编辑会议，location 传空串 | 落库 `NULL`；详情显示 `—` | 历史 API 实测可清空 | 通过（历史） | `trimToNull` |
+| T-10 | 已发布会议只读 | `PUT` 已发布会议 | 403；页面无编辑入口 | 代码明确；历史页面点测 | 通过（历史） | `MeetingService.update`、`canEditMeeting` |
+| T-11 | 手动纪要保存草稿 | 摘要+议题+决策+待办，点「仅保存草稿」 | 纪要 `DRAFT`；会议 `MINUTES_PENDING`；手动待办 `DRAFT`；不发通知 | 历史 UI 点测通过；当前 DB 有手动纪要 3/6/2 | 通过（历史） | `meeting_minutes`、`todo_item` |
+| T-12 | 手动纪要保存并发布 | 点「保存并发布」 | 纪要 `PUBLISHED`；会议 `PUBLISHED`；通知组织者/参会人 | 历史 UI 点测通过 | 通过（历史） | `MinutesService.publish` |
+| T-13 | 已发布纪要不可改 | `PUT` 已发布纪要 | 业务错误“已发布不能再改” | 代码明确；历史点测 | 通过（历史） | `MinutesService.update` |
+| T-14 | 摘要 AI 识别 | 填摘要 → 点 AI 识别 | 返回 `topics/decisions/todos`；只填表单；不落库 | 历史 UI 点测通过；权限/空摘要/2000 字校验由代码明确 | 通过（历史） | `MinutesSummaryAiService`、`app.js #aiExtract` |
+| T-15 | AI 任务成功 | 上传录音 → 创建任务 → 轮询 | 状态到 SUCCESS；生成纪要草稿+AI 待办草稿 | 当前 `ai_task` 4 条 SUCCESS；会议 12 纪要 9 DRAFT、待办 20–23 DRAFT | 通过（当前数据） | `ai_task`、`meeting_minutes`、`todo_item` |
+| T-16 | 服务健康 | `curl /api/health` | `code=0`，`db=11` | 2026-11-14 17:10 启动最新 jar；17:12 返回 `{"code":0,...,"db":11}` | 通过（当前运行） | `/api/health` 响应；8080 已监听 |
+| T-17 | 手动待办派发 | 创建手动待办草稿 → 确认派发 | `DISPATCHED+PENDING`；负责人收到通知 | 历史 UI 点测通过；当前会议 2 有手动待办 `PENDING` | 通过（历史） | `todo_item` 行 5 |
+| T-18 | AI 待办人工闸门 | AI 生成后查看待办 | `DRAFT/need_review=1`；未确认不通知 | 当前会议 12 的 20–23 行为 `DRAFT`、`need_review=1` | 通过（当前数据） | `todo_item` |
+| T-19 | 接单/开始/完成 | 负责人操作待办 | `PENDING → ACCEPTED → DOING → DONE`；非负责人 403 | 历史 UI 点测；当前会议 1 有待办 `DOING` | 通过（历史） | `TodoService.changeStatus`、`todo_item` |
+| T-20 | 改派 | 已派发任务换负责人 | 重置 PENDING；新旧负责人都收到通知 | 历史 UI 点测；未在最近构建后复跑 | 通过（历史） | `TodoService.reassign` |
+| T-21 | 批量派发 | 勾选多条 AI 草稿 | 逐条派发；无负责人置灰；返回 count | 历史 UI 点测；未在最近构建后复跑 | 通过（历史） | `app.js openBatchConfirm` |
+| T-22 | 逾期扫描 | `POST /api/todo/scan-overdue` | 到期且已派发的转为 OVERDUE | 历史点测；当前待办 9 为 `OVERDUE` | 通过（历史） | `TodoService.scanOverdue` |
+| T-23 | 站内信 | 派发/发布后查看消息中心 | 未读、可标记已读、全部已读 | 历史 UI 点测；DB 有 39 条 | 通过（历史） | `notify_message` |
+| T-24 | 审计 | 派发/发布/状态变更后查 `operation_log` | 有对应 module/action | 当前 DB 34 条 | 通过（当前数据） | `operation_log` |
+| T-25 | AI 关闭/模型失败降级 | 停 Ollama 或 `ai.enabled=false` | 任务 FAILED，业务仍可用 | 历史设计验证；最近未复跑 | 未验证 | `LlmClient` 异常路径 |
+| T-26 | 自动化测试 | `mvn test` | 有测试类并通过 | `src/test` 为空；项目没有测试源码 | **未执行/未覆盖** | `find backend/src/test` 无结果 |
+| T-27 | Git 追溯 | `git log --oneline` | 有提交历史 | 2026-11-14 已初始化 `main`；首次基线提交后可用；历史起点晚于项目早期改动 | 通过（当前） | `git status` / `git log` |
+| T-28 | 会议权限负向（删除/状态） | 直接调用 `DELETE` / `status` 不带用户 | 应 403 | 当前代码无 userId 参数，无法校验 | **未实现/未测** | `MeetingController` |
+| T-29 | 待办更新/删除权限 | 直接 `PUT/DELETE /api/todo/{id}` | 非本人应 403 | 当前代码无权限校验 | **未实现/未测** | `TodoController` |
+| T-30 | 部门数据范围 | 普通员工打开待办“全部” | 只应看到本人/本部门 | 当前 `page` 默认全量；前端 all 无过滤 | **未实现/未测** | `TodoService.page`、`renderTodos` |
+| T-31 | 页面最小回归 | 打开 `/app.html`，依次切会议/待办/组织/消息；开会详情；点新建会议 | 四页可渲染；详情显示时间/地点；新建弹窗无结束时间输入、开始时间本地 | 2026-11-14 17:12–17:15 实际点测：四页正常；会议 12 详情显示 `08:46`/结束“未记录”/地点“会议室”；新建弹窗开始时间 `2026-11-14T17:12`、结束输入 0 个；取消可关闭；控制台无报错 | 通过（当前运行） | 浏览器快照、`bu.js` 输入值、`bu.console_messages()` |
+| T-32 | 核心读接口 | `GET /api/meeting/page`、`/api/dept/tree`、`/api/todo/summary?userId=1`、`/api/notify/unread-count?userId=1` | 均 `code=0`，数据非空/结构正确 | 实际：会议 `total=7`；部门树 2 个根；待办汇总 `draft=4,total=20`；未读 2 | 通过（当前运行） | 接口 JSON 响应 |
+
+## 5. 历史 AI 评测（不是本次回归）
+
+来源：`docs/基线报告.md`、`docs/AI评测报告.md`，测试日期 2026-11-13，样本为 70.7 秒单人朗读录音。
+
+| 指标 | 结果 | 说明 |
+|---|---|---|
+| 原始 CER | 8.87%（18/203） | whisper 原始转写 |
+| 术语纠错后 CER | 2.46%（5/203） | `TranscriptCorrector` + initial prompt |
+| 待办召回 | 4/4 | 小样本 |
+| 待办内容正确 | 4/4 | 小样本 |
+| 负责人准确 | 基线 3/4；系统内 4/4 | 术语纠错后改善 |
+| 日期（模型直出） | 0/4 | 全部 +1 天，已改代码换算 |
+| 日期（代码换算） | 4/4 | `DateResolver` |
+| 决策 | 2/2 | 小样本 |
+| 端到端耗时 | 18.1–32.2 s | 70 秒音频，M1 Pro |
+
+> 这些是**小样本、单人朗读、安静室内**的乐观基线；不能当作真实多人会议准确率，也不能当作最近构建的回归结果。
+
+## 6. 已发现的测试环境/数据问题
+
+1. **8080 已恢复（2026-11-14 17:12）**：此前检查时未运行；现已用最新 jar 启动，健康检查通过。若终端/机器重启，需要重新启动。
+2. **会议 10 开始时间异常**：`2026-11-14 00:37:00`，呈 UTC 形态；代码已改本地时间，但这条数据来源未记录，不能自动判定/修改。
+3. **会议 4/5 结束时间为 NULL 但已发布**：旧逻辑没有记录，详情只能显示“未记录”，不能补造时间。
+4. **会议 12 `MINUTES_PENDING` + `end_time=NULL`**：AI 上传转写把会议推进到纪要待确认，未经过 `FINISHED`；见 PROGRESS B5。
+5. **当前库是工作数据**：7 场会议（含标题「1」「2」「3」「4」「5」）、7 条纪要、20 条待办；不是 README 描述的“两场干净答辩数据”。
+
+## 7. 回归测试清单（每次改代码后按需执行）
+
+### 7.1 最小回归（任何后端改动）
+
+1. `mvn -B -DskipTests package` 成功；
+2. 启动服务，`GET /api/health` 返回 `code=0`、`db=11`；
+3. `GET /api/meeting/page` 能返回列表；
+4. 打开 `/app.html`，会议/待办/组织/消息四个页面能渲染；
+5. 查看服务日志无启动异常/SQL 异常。
+
+### 7.2 会议与纪要改动
+
+1. 新建会议：开始时间必填，结束时间不显示，保存后 `DRAFT`、`end_time=NULL`；
+2. 开始 → 结束：`end_time` 为实际时间，详情显示时长；
+3. 非组织者编辑 → 403；已发布会议编辑 → 403；
+4. 编辑地点为空 → 详情 `—`；
+5. 手动纪要：仅保存草稿 / 保存并发布 / 新建版本 / 已发布只读；
+6. 摘要 AI 识别：空摘要报错、2000 字上限、替换确认、结果不落库。
+
+### 7.3 待办改动
+
+1. AI/手动草稿 `DRAFT`，不通知；
+2. 确认派发 → `DISPATCHED+PENDING`，负责人收到通知；
+3. 重复派发 → 409；
+4. 负责人接单/开始/完成；非负责人 → 403；
+5. 改派 → 重置 `PENDING`，新旧负责人都收到通知；
+6. 批量派发中途失败 → 事务回滚；
+7. 逾期扫描只处理已派发且到期的任务；
+8. 草稿“忽略” → `CANCELLED`，不变成逾期。
+
+### 7.4 AI 改动
+
+1. 有 transcript 时不重复转写；有音频时走 whisper；
+2. 任务状态逐步落库，前端 2 秒轮询能到 SUCCESS；
+3. `ai_artifact` 有 TRANSCRIBE/SEGMENT/EXTRACT/MERGE/NORMALIZE 记录；
+4. 归并失败能本地合并，不整体失败；
+5. 日期只来自 `DateResolver`；负责人必须在白名单；
+6. AI 待办落 `DRAFT`，不自动通知；
+7. 模型不可用时任务 `FAILED`，不破坏已有纪要/待办。
+
+### 7.5 数据清理（只允许清理自己创建的测试数据）
+
+1. 确认测试会议 ID / 待办 ID / 纪要 ID；
+2. 先删子表：`todo_item`、`meeting_minutes`、`meeting_participant`、`ai_*`；
+3. 再删 `meeting`；
+4. 不要使用 `DELETE FROM meeting` 全表清空；不要碰会议 1/2/4/5/10/11/12，除非用户明确要求。
+
+## 8. 测试结论
+
+- **已验证**：数据库结构、构建产物、会议 11 自动结束时间、AI 任务成功落库、AI 待办草稿状态、当前数据的一致性；2026-11-14 17:12 健康检查、四页页面和新建会议弹窗回归。
+- **历史手工验证但未回归**：会议权限/地点、手动纪要、摘要 AI、待办派发/改派/批量、站内信。
+- **未验证**：AI 模型不可用降级、并发、性能、真实多人会议准确率。
+- **未实现/未测**：自动化测试、Git 追溯、会议删除/状态权限、待办更新/删除权限、部门数据范围。
+- **当前阻塞**：无；8080 已启动。服务为本地进程，终端/机器重启后需要重新启动。
+
+> 任何后续 Agent 修改代码后，至少补做第 7.1 节；涉及对应模块时补做 7.2–7.4。测试结果更新到本文件，不要只写在聊天记录里。

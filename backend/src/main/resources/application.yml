@@ -1,0 +1,64 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: meeting-ai
+  config:
+    # 本地数据库密码放在不纳入 Git 的 application-local.yml；仓库只保留空占位。
+    import:
+      - optional:file:./application-local.yml
+      - optional:file:./backend/application-local.yml
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://localhost:3306/meeting_ai?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+    username: meeting
+    password: ${DB_PASSWORD:}
+  servlet:
+    multipart:
+      max-file-size: 200MB
+      max-request-size: 200MB
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: Asia/Shanghai
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  global-config:
+    db-config:
+      id-type: auto
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+
+meeting:
+  upload-dir: ./uploads
+
+ai:
+  # 总开关。答辩第三幕把它改成 false 重启，模拟“AI 不可用但业务照常”
+  enabled: true
+  asr:
+    # whisper=真实本地转写；mock=预置文本，用于没有 ASR 环境的机器
+    provider: whisper
+    python: ${HOME}/asr-env/bin/python
+    script: ./asr/transcribe.py
+    model: mlx-community/whisper-large-v3-turbo
+    language: zh
+    ffmpeg: ffmpeg
+    initial-prompt: "参会人：张三、李四、王五；王五负责测试用例；术语：联调、接口文档、验证码、待办、JWT、鉴权、测试用例、前端页面、导出PDF"
+    timeout-seconds: 600
+  llm:
+    base-url: http://127.0.0.1:11434
+    model: qwen3.5:9b
+    timeout-seconds: 300
+    num-ctx: 16384
+    temperature: 0.1
+    chunk-size: 1200
+    chunk-overlap: 100
+
+logging:
+  level:
+    com.zhanshuihua.meeting: info
+    com.zhanshuihua.meeting.ai: debug

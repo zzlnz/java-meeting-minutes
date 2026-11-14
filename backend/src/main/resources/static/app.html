@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>会议智记 · 工作台</title>
+  <link rel="stylesheet" href="/app.css?v=20261114a">
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="mark">M</div>
+      <div>
+        <div class="name">会议智记</div>
+        <div class="sub">Meeting AI Workspace</div>
+      </div>
+    </div>
+
+    <div class="usercard">
+      <div class="avatar" id="avatar">C</div>
+      <div>
+        <div class="name" id="userName">—</div>
+        <div class="role" id="userRole">—</div>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <button class="nav-item active" data-view="meetings"><span>会议管理</span></button>
+      <button class="nav-item" data-view="todos"><span>待办中心</span></button>
+      <button class="nav-item" data-view="org"><span>组织架构</span></button>
+      <button class="nav-item" data-view="notify"><span>消息中心</span><span class="dot" id="navDot"></span></button>
+    </nav>
+
+    <div class="footer">
+      <div class="ai-status"><span class="pulse"></span><span>本地 AI 已连接</span></div>
+      <button class="btn logout" id="logoutBtn">退出登录</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div id="view"></div>
+  </main>
+</div>
+
+<div id="modalRoot"></div>
+<div id="toastRoot"></div>
+
+<script src="/app.js?v=20261114a"></script>
+</body>
+</html>

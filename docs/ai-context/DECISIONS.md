@@ -1,0 +1,220 @@
+# 技术决策（DECISIONS）
+
+> 快照日期：2026-11-14
+> 记录目的：避免后续 Agent 重复尝试已失败方案，或误把“现状”当成“最佳实践”。
+> 标注“现状”的条目不是推荐方案；标注“待确认”的条目没有足够代码/文档证据，不能替项目下结论。
+
+## 1. 技术选型
+
+### D-001 后端：Spring Boot 3.3.5 + Java 17 + MyBatis-Plus 3.5.7
+
+- 状态：已采用，当前有效。
+- 依据：`backend/pom.xml`、`application.yml`。
+- 理由（来自现有 README/代码结构）：课程要求 JavaEE/SSM 业务底座；Spring Boot 提供 Web、Validation、异步、定时；MyBatis-Plus 提供分页和 CRUD，减少样板代码。
+- 影响：所有 Controller 返回 `Result`，Service 用 `Wrappers` 拼查询；分页依赖 `MybatisPlusConfig`，移除插件会导致 `selectPage` 失效（一次查全表）。
+- 不要做：不要为了“现代化”擅自替换为 JPA/WebFlux/Spring Security 全栈；这会重写鉴权、分页和大量 DTO。
+
+### D-002 前端：原生 HTML/CSS/JavaScript 单页
+
+- 状态：已采用，当前有效。
+- 依据：`backend/src/main/resources/static/index.html`、`demo.html`、`app.html`、`app.js`、`app.css`；`pom.xml` 无前端插件。
+- 理由（现有 README 写明）：无构建、无 CDN、局域网可离线演示；课程答辩环境不需要 Node 构建链。
+- 代价：`app.js` 约 1719 行、全局 `state`、手写事件委托；大改时容易耦合。可以拆模块，但不要在没有构建工具的情况下引入 JSX/TypeScript。
+- 不要做：不要引入 Vue/React/Element Plus 后只改一半；当前没有构建配置，混用会直接导致页面打不开。
+
+### D-003 AI 只产草稿，人工确认后才写业务状态
+
+- 状态：已采用，核心不变量。
+- 依据：`AiTaskRunner` 调 `MinutesService.saveAiDraft` / `TodoService.createAiTodos`；AI 待办 `source=AI`、`need_review=1`、`dispatch_status=DRAFT`；`TodoService.dispatch` 是通知负责人的唯一入口。
+- 理由：AI 抽取存在人名/日期错误；课程答辩需要展示“AI 不替代人做决定”的边界。现有小样本评测也证明人名和日期需要规则兜底（`docs/AI评测报告.md`）。
+- 影响：AI 生成后会议进入 `MINUTES_PENDING`，纪要仍是草稿；待办不会自动通知。用户必须点发布/确认派发。
+- 不要做：不要让 AI 直接 `PUBLISHED` 或直接 `DISPATCHED`；不要把“AI 生成成功”等同于“业务已完成”。
+
+### D-004 待办拆成 `dispatch_status` 与 `status` 两个维度
+
+- 状态：已采用，替代旧的单一状态方案。
+- 依据：`todo_item.dispatch_status`（`DRAFT/DISPATCHED`）、`status`（`PENDING/ACCEPTED/DOING/DONE/OVERDUE/CANCELLED`）；`db/migration_dispatch.sql`；`docs/待办派发工作流.md`。
+- 理由：旧方案把“待确认/待接收/派发/接单”挤在一个 `status` 与 `need_review` 上，同一行出现多个按钮，用户分不清“AI 草稿还没人确认”与“已派给王五、等王五接单”。
+- 影响：派发只允许 `DRAFT`；重复派发返回 409；改派只允许 `DISPATCHED`；逾期扫描只扫 `DISPATCHED`。
+- 已放弃方案：单一 `status` + `need_review` 混合表达；已由 `migration_dispatch.sql` 迁移。
+- 注意：`docs/待办派发工作流.md` 有一句“CANCELLED 允许 ADMIN/MANAGER”，与代码不符；代码只允许 ADMIN/创建人/派发人/负责人取消。
+
+### D-005 模型只输出原文时间短语，日期由 Java `DateResolver` 换算
+
+- 状态：已采用。
+- 依据：`PromptTemplates.extractSystem` 要求 `dueText` 只抄原文；`MinutesPipeline.normalize` 调 `DateResolver`；`MinutesSummaryAiService` 同样使用 `DateResolver`。
+- 理由：`docs/基线报告.md` 记录模型把“下周一/二/三”全部算成 `+1 天`，日期准确率 0/4；改由代码换算后 4/4。
+- 影响：模型不输出具体日期；代码以会议 `startTime` 为基准（为空回退 `now`），默认 18:00；支持今天/明天/后天/本周X/下周X/下下周X/X月X日/月底等。
+- 不要做：不要让模型直接输出 `dueTime` 并落库；不要在没有基准时间的情况下猜日期。
+
+### D-006 负责人必须来自参会人白名单，并有原文依据
+
+- 状态：已采用。
+- 依据：`AssigneeResolver`；`PromptTemplates.extractSystem` 的白名单规则；`MinutesPipeline.normalize` 的 `confidence` 计算。
+- 理由：基线中原文只说“我这边”，模型却输出“陈志强”；必须防止跨会议/跨句臆造。
+- 规则：白名单 = 会议组织者 + 参会人；quote 含姓名直接采信；quote 不含但全文出现 → 采信但标记复核；全文没有 → 置空；模型没给姓名时，才用 25 字上下文 + “姓名+标点”兜底。
+- 影响：置空后待办显示“待指派”，必须人工补；AI 不会瞎派。
+- 不要做：不要把“模型给了名字”当成事实；不要扩大上下文窗口到整段（曾因 80 字窗口误判，收紧到 25 字）。
+
+### D-007 结束时间自动记录，编辑表单不覆盖
+
+- 状态：已采用。
+- 依据：`MeetingService.create` 强制 `endTime=null`；`MeetingService.update` 忽略结束时间；`changeStatus` 在 `ONGOING → FINISHED` 写 `LocalDateTime.now()`。
+- 理由：用户明确要求“结束时间按点击结束会议的实际时间，减少手填”；现实中结束时间也不该由人事先猜。
+- 影响：新建表单不显示结束时间，只显示提示；`MeetingForm.endTime` 保留为历史兼容字段，但传了也不会生效；已发布会议不可改。
+- 已知边界：旧数据会议 4/5 的 `end_time=NULL` 是旧逻辑没记录，不能凭推测补。
+
+### D-008 新建/编辑会议复用同一个弹窗和同一套字段
+
+- 状态：已采用。
+- 依据：`app.js openMeetingModal(meeting = null)`；详情「编辑信息」仅在 `canEditMeeting(m)` 显示。
+- 理由：避免出现“创建弹窗”和“编辑弹窗”两套 HTML/校验，字段一改就漏；用户明确要求不能做成重复两套。
+- 影响：编辑时隐藏结束时间字段；提交 `PUT`；新建提交 `POST`；标题/部门/开始时间/地点/参会人共用。
+- 不要做：不要为“编辑”单独复制一份弹窗代码。
+
+### D-009 摘要上限手动 2000 字；AI 识别也按 2000 字校验
+
+- 状态：已采用。
+- 依据：`MinutesService.MAX_SUMMARY_LENGTH=2000`、`MinutesSummaryAiService.MAX_SUMMARY_LENGTH=2000`、前端 `maxlength="2000"`。
+- 理由：数据库 `summary TEXT`，但产品要求“摘要不要无限长”；2000 字足够覆盖一场短会，也能让前端计数可控。
+- 影响：手动保存、AI 识别都会在 2000 字处拒绝；前端有 `0/2000` 计数。
+- **未统一**：AI 流水线 `MinutesPipeline.normalize` 会把 AI 摘要截到 300 字；这与手动 2000 字不一致，是现状而不是已论证的决策。是否统一需产品/答辩口径确认（见 D-014）。
+
+### D-010 `topics/decisions` 用 LONGTEXT 存 JSON 字符串，不用 MySQL JSON 类型
+
+- 状态：已采用。
+- 依据：`meeting_minutes.topics/decisions` 为 `LONGTEXT`；`MinutesService.normalizeArray` 用 Jackson 清洗后写字符串；前端 `parseList` 解析。
+- 理由（现有 README）：兼容旧数据，AI 流水线与旧接口无需改表；MyBatis-Plus 映射简单。
+- 代价：不能直接用 SQL 查询 JSON 内部字段；统计/筛选要应用层解析；格式错误只能靠 Service 校验。
+- 不要做：不要在不迁移数据的情况下直接把列改成 `JSON`；MySQL 8.4 虽支持 JSON，但旧数据/驱动/兼容性需单独验证。
+
+### D-011 通知幂等：`user_id + type + biz_id` 只发一次
+
+- 状态：已采用。
+- 依据：`NotifyService.send` 先 `selectCount` 再插入。
+- 理由：避免重复派发/重复发布刷屏；同一业务对象对同一用户的同类通知只保留一条。
+- 代价：同一任务改派回原负责人、或需要再次提醒时，不会重复发；如果产品要求“每次操作都通知”，需要改幂等键或加事件序号。
+- 不要做：不要在没有评估的情况下删掉幂等判断；会制造重复消息。
+
+### D-012 数据库不使用外键，靠应用逻辑维护关联
+
+- 状态：现状（原因未在代码/文档中明确记录，待确认）。
+- 依据：`db/schema.sql` 无 `FOREIGN KEY`；关系只在实体字段和 Service 中体现。
+- 影响：删除会议/纪要/待办时没有数据库级联；`reset_demo.sql` 用 `SET FOREIGN_KEY_CHECKS=0` + 手动顺序清理。若新增关联表，必须自己维护清理顺序。
+- 不要做：不要假设数据库会帮你级联删除；不要直接 `DELETE meeting` 而留下参会人/纪要/待办孤儿数据。
+- 待确认：是否要补外键，需评估现有数据质量和演示脚本。
+
+### D-013 登录只用 BCrypt，不引入完整 Spring Security / Session / Token
+
+- 状态：现状（课程演示级），不是生产方案。
+- 依据：`pom.xml` 只有 `spring-security-crypto`；`AuthService` 只校验账号密码；前端 `localStorage` 存 `UserVO`；请求通过 `userId` 等参数传身份。
+- 理由（现有 README）：课程演示、减少配置；答辩重点在业务和 AI，不在安全框架。
+- 风险：身份可伪造；接口可被直接调用；没有 CSRF/会话过期/统一鉴权。
+- 不要做：不要把当前权限描述为“已实现认证授权”；不要在文档/答辩中写“生产可用”。
+- 后续若要改：优先加统一拦截器/过滤器 + Session 或 Token，再逐个接口补角色校验；这是跨模块改造，不能只改前端。
+
+### D-014 无 Redis / 消息队列 / 向量库 / RAG
+
+- 状态：已采用（课程演示范围）。
+- 依据：`pom.xml` 无相关依赖；源码无 Redis/MQ/向量库；AI 用 `@Async` 线程池 + `ai_task` 轮询。
+- 理由：本地单机演示，减少外部依赖；长会议用“切块 + 归并”，不做检索增强。
+- 代价：并发任务受线程池限制（核心 2、最大 4、队列 20）；同一会议同时只能有一个运行中任务；模型调用失败只能重试，没有缓存。
+- 不要做：不要为了“架构先进”引入 Kafka/Redis/Chroma 而没有实际演示需求；会拉长启动链。
+
+### D-015 上传限制与文件类型
+
+- 状态：已采用。
+- 依据：`spring.servlet.multipart.max-file-size: 200MB`；`MeetingService.EXT_WHITE_LIST = mp3/m4a/wav/aac/amr/txt`。
+- 理由：会议录音可能较大；txt 直接作为文字稿，避免无 ASR 环境时无法演示。
+- 影响：txt 上传会直接写 `meeting.transcript` 且 `transcript_source=MANUAL`；音频上传只存路径，转写在 AI 任务里做。
+- 不要做：不要放开任意扩展名；不要把用户文件名直接拼到磁盘路径（现有代码用 UUID + 扩展名，并校验 `target.startsWith(dir)`）。
+
+### D-016 AI 任务异步状态机 + 前端轮询
+
+- 状态：已采用。
+- 依据：`AiTaskRunner` 的 `@Async("aiExecutor")`；`ai_task.status/progress`；`app.js pollTask` 每 2 秒。
+- 理由：whisper + LLM 可能几十秒到几分钟，不能阻塞 HTTP 线程；状态落库便于刷新页面后继续看进度/失败原因。
+- 代价：没有 SSE，轮询有 2 秒延迟；页面关闭后任务仍在后台跑；任务失败只写 `error_msg`。
+- 不要做：不要在 Controller 里同步跑完整条 AI 链路；会拖死 Web 线程。
+
+### D-017 摘要 AI 识别不落库
+
+- 状态：已采用。
+- 依据：`MinutesSummaryAiService.extract` 只返回 DTO；`MinutesController.extract` 不调保存；前端只填表单。
+- 理由：用户手动写摘要后，AI 只是“加速填表”，最终内容必须由用户核对；避免 AI 结果直接覆盖/落库。
+- 影响：每次点按钮都会重新调用模型；结果不持久，关闭弹窗即丢失；保存仍走 `MinutesService.create/update`。
+- 不要做：不要在 `/ai/extract` 内部写 `meeting_minutes`；这会绕过人工确认。
+
+### D-018 手动待办重存时只清理同版本 `MANUAL+DRAFT`
+
+- 状态：已采用。
+- 依据：`TodoService.deleteManualDrafts(minutesId)` 只删 `source=MANUAL`、`dispatch_status=DRAFT` 的同 `minutesId` 记录；`syncManualTodos` 在保存/更新时调用。
+- 理由：用户反复编辑纪要时，未派发的手动待办应跟随表单更新；已派发/已完成的任务不能被覆盖，否则会丢执行状态和通知。
+- 影响：已派发的手动待办不会随纪要编辑删除；如果用户要改已派发任务，应走改派/取消，不是重存纪要。
+- 不要做：不要把所有同 `minutesId` 的待办都删掉重插；会破坏已派发任务。
+
+## 2. 已尝试但放弃 / 已修正
+
+### D-019 模型直接算日期（已放弃）
+
+- 原方案：让模型输出具体 `dueTime`。
+- 结果：基线中“下周一/二/三”全部 +1 天，0/4 正确（`docs/基线报告.md`）。
+- 替代：模型只输出 `dueText`，`DateResolver` 代码换算。
+- 结论：不要回退。
+
+### D-020 单一待办状态混合“派发/执行”（已放弃）
+
+- 原方案：一个 `status` + `need_review` 同时表达所有阶段。
+- 问题：同一行出现“待确认/待接收/派发/接单”，用户无法判断下一步；重复派发难拦。
+- 替代：`dispatch_status` + `status` 双维度（D-004）。
+- 结论：不要合并回单一字段。
+
+### D-021 前端用 `toISOString().slice(0,16)` 生成开始时间（已修正）
+
+- 原方案：`new Date().toISOString().slice(0,16)`，得到 UTC。
+- 问题：本地 08:12 被写成 `2026-11-14 00:12`；用户明确反馈“开始时间显示不对”。
+- 替代：`localDateTimeValue()` 用 `getFullYear/getMonth/getDate/getHours/getMinutes` 生成本地时间。
+- 结论：任何 `datetime-local` 默认值都不要用 `toISOString()` 截断。
+
+### D-022 负责人上下文兜底窗口 80 字（已收紧）
+
+- 原方案：模型没给姓名时，在 quote 前 80 字找“姓名+标点”。
+- 问题：把王五的测试待办误判给李四（`docs/AI评测报告.md`）。
+- 替代：窗口收紧到 25 字，只在模型没填负责人时启用，且要求姓名后紧跟逗号/顿号/冒号。
+- 结论：不要放宽窗口；优先让模型输出 quote，再用规则校验。
+
+## 3. 已知限制（不属于“决策”，但不能忘）
+
+| 限制 | 事实 | 影响 |
+|---|---|---|
+| Git 历史起点 | 仓库于 2026-11-14 初始化，之前没有提交记录 | 无法追溯基线之前“为什么改”；后续改动可按提交审查 |
+| 无自动化测试 | `backend/src/test` 为空；构建 `-DskipTests` | 只能手工点测；状态机/权限回归风险高 |
+| 权限演示级 | 多处 Controller 无用户/角色校验；身份参数可伪造 | 不能作为生产系统；答辩需说明边界 |
+| AI 摘要 300 字 | `MinutesPipeline.normalize` 截 300 | 与手动 2000 字不一致；长会信息损失 |
+| 上传转写绕过 FINISHED | `applyTranscript` 把非 PUBLISHED/CANCELLED 置 `MINUTES_PENDING` | 会议可在未结束时进入纪要待确认，`end_time` 为空 |
+| AI 草稿创建人固定 1 | `saveAiDraft` 传 `1L` | 非管理员组织者的纪要所有者语义不准 |
+| AI 待办可无负责人 | Prompt 允许 `assignee=""`；前端保存要求非空行有负责人 | 用户需手动指派后才能保存 |
+| 无说话人分离 | 未引入 diarization | 多人会议无法区分“谁说的” |
+| 无结果缓存 | `transcript_hash` 字段预留，代码未使用 | 同会议重复生成会重复调用模型 |
+| 无 SSE | 前端 2 秒轮询 | 进度有延迟；页面关闭后无法实时通知 |
+| 无部门数据范围 | 待办默认全量分页 | 普通员工可看到全局数据（前端“全部”页签） |
+| `endTime` 历史字段 | DTO 仍保留，但创建/更新不生效 | 外部调用易误解；不要把它当可用字段 |
+| 逻辑删除配置空转 | `logic-delete-field: deleted`，表无该列 | 删除是物理删除；不要误判为软删除 |
+| 旧文档矛盾 | `docs/待办派发工作流.md` 的 `MANAGER` 取消描述与代码不符 | 以代码为准，后续修正旧文档 |
+
+## 4. 待确认决策（没有足够证据，不能替项目拍板）
+
+1. **AI 摘要长度**：统一到 2000 字，还是保留 300 字并修改手动限制？当前代码是 2000（手动）/300（AI 流水线）/2000（摘要识别）。需要产品/答辩口径。
+2. **数据库是否补外键**：当前无外键；补外键会影响 `reset_demo.sql` 和现有数据清理顺序，需评估。
+3. **Git 初始化**：已于 2026-11-14 执行 `git init -b main`，采用 `docs/GIT_WORKFLOW.md` 的提交规范；不再作为待确认项。历史从基线开始，不能补造之前提交。
+4. **是否清理会议 10–12**：当前库含标题「3」「4」「5」的工作数据；是否保留作为测试证据，还是恢复 README 两场干净数据，需用户决定。
+5. **`TodoService.dispatch` 的确认人语义**：注释写“组织者/管理员”，代码实际是 `creatorId`/ADMIN。要改成会议组织者，还是保持创建人？需产品确认。
+6. **`applyTranscript` 状态语义**：上传录音即视为会议结束，还是必须先点「结束会议」？当前代码选择前者，但与状态机注释冲突。
+7. **前端模块化**：是否拆 `app.js`；当前无构建链，拆分会增加演示环境复杂度，暂不建议在答辩前大改。
+
+## 5. 维护规则
+
+- 新增/修改技术方案时，先在本文件加一条 D-0xx，再改代码。
+- 推翻旧决策时，不要删除旧条目；把状态改为“已废弃”，写清替代方案和原因。
+- 不要记录密码、Token、API Key、数据库连接密码；需要记录配置时只写键名和非敏感值。
+- 不确定的“原因”标“待确认”，不要把推断写成事实。

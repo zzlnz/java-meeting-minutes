@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>演示模式 · 会议智记</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body class="login-body">
+  <div class="login-card" style="width:360px;text-align:center">
+    <div class="brand-mark" style="margin:0 auto 16px">M</div>
+    <h1 style="font-size:22px">正在进入演示模式</h1>
+    <p class="muted" style="margin-top:8px" id="who">使用管理员 chen 登录，请稍候…</p>
+    <div class="error" id="err"></div>
+  </div>
+  <script>
+    (async function () {
+      const account = new URLSearchParams(location.search).get('account') || 'chen';
+      document.getElementById('who').textContent = '使用 ' + account + ' 登录，请稍候…';
+      const existing = localStorage.getItem('meetingUser');
+      if (existing) {
+        try {
+          if (JSON.parse(existing).account === account) {
+            location.href = '/app.html';
+            return;
+          }
+        } catch (e) {}
+        localStorage.removeItem('meetingUser');
+      }
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ account, password: '123456' })
+        });
+        const json = await res.json();
+        if (!json || json.code !== 0) throw new Error(json.message || '登录失败');
+        localStorage.setItem('meetingUser', JSON.stringify(json.data));
+        location.href = '/app.html';
+      } catch (e) {
+        document.getElementById('err').textContent = e.message;
+      }
+    })();
+  </script>
+</body>
+</html>
