@@ -100,7 +100,7 @@ chore(repo): 初始化 Git 与提交规范
 
 ## 7. 首次基线
 
-当前仓库的第一次提交是项目基线，包含：
+当前仓库的第一次提交是项目基线：`0a356b0 chore(repo): 初始化 Git 基线与提交规范`，包含：
 
 - `backend/src` 源码与静态页面；
 - `db/schema.sql`、`seed.sql`、`reset_demo.sql`、`migration_dispatch.sql`；

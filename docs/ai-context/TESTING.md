@@ -124,7 +124,7 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | T-24 | 审计 | 派发/发布/状态变更后查 `operation_log` | 有对应 module/action | 当前 DB 34 条 | 通过（当前数据） | `operation_log` |
 | T-25 | AI 关闭/模型失败降级 | 停 Ollama 或 `ai.enabled=false` | 任务 FAILED，业务仍可用 | 历史设计验证；最近未复跑 | 未验证 | `LlmClient` 异常路径 |
 | T-26 | 自动化测试 | `mvn test` | 有测试类并通过 | `src/test` 为空；项目没有测试源码 | **未执行/未覆盖** | `find backend/src/test` 无结果 |
-| T-27 | Git 追溯 | `git log --oneline` | 有提交历史 | 2026-11-14 已初始化 `main`；首次基线提交后可用；历史起点晚于项目早期改动 | 通过（当前） | `git status` / `git log` |
+| T-27 | Git 追溯 | `git log --oneline` | 有提交历史 | 2026-11-14 已初始化 `main`，基线提交 `0a356b0`；历史起点晚于项目早期改动 | 通过（当前） | `git status` / `git log` |
 | T-28 | 会议权限负向（删除/状态） | 直接调用 `DELETE` / `status` 不带用户 | 应 403 | 当前代码无 userId 参数，无法校验 | **未实现/未测** | `MeetingController` |
 | T-29 | 待办更新/删除权限 | 直接 `PUT/DELETE /api/todo/{id}` | 非本人应 403 | 当前代码无权限校验 | **未实现/未测** | `TodoController` |
 | T-30 | 部门数据范围 | 普通员工打开待办“全部” | 只应看到本人/本部门 | 当前 `page` 默认全量；前端 all 无过滤 | **未实现/未测** | `TodoService.page`、`renderTodos` |
