@@ -515,3 +515,69 @@ td .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
   .login-wrap { flex-direction: column; }
   .login-side { width: auto; }
 }
+
+/* ---------- 文件预览弹窗 ---------- */
+.preview-modal { width: min(720px, 94vw); }
+.preview-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.preview-head h3 { margin: 0 0 4px; word-break: break-all; }
+.preview-head .sub { color: var(--muted); font-size: 12px; }
+.preview-close {
+  flex: 0 0 auto; width: 30px; height: 30px; border: 0; border-radius: 50%;
+  background: #f2f4f7; color: #475467; font-size: 18px; line-height: 1; cursor: pointer;
+}
+.preview-close:hover { background: #e4e7ec; }
+.preview-audio { width: 100%; margin-bottom: 14px; }
+.preview-text-head { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.preview-text {
+  margin: 0; padding: 14px 16px; max-height: 46vh; overflow: auto;
+  background: #f8faff; border: 1px solid var(--line); border-radius: 12px;
+  white-space: pre-wrap; word-break: break-word;
+  font-family: "SF Mono", ui-monospace, "PingFang SC", monospace;
+  font-size: 13px; line-height: 1.8; color: #344054;
+}
+.preview-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.preview-foot .muted { font-size: 12px; }
+.file-link {
+  border: 0; background: transparent; padding: 0; font-family: inherit;
+  font-size: 13px; font-weight: 600; color: var(--brand);
+  text-align: left; cursor: pointer; word-break: break-all;
+}
+.file-link:hover { text-decoration: underline; }
+
+/* ---------- 全局任务中心 ---------- */
+#taskDock {
+  position: fixed; right: 20px; bottom: 20px; z-index: 90;
+  display: none; flex-direction: column; gap: 10px;
+  width: min(320px, calc(100vw - 40px));
+}
+#taskDock.show { display: flex; }
+.task-card {
+  background: #fff; border: 1px solid var(--line); border-left: 4px solid var(--brand);
+  border-radius: 12px; padding: 11px 13px; cursor: pointer;
+  box-shadow: 0 12px 32px rgba(16, 24, 40, .16);
+}
+.task-card.ok { border-left-color: var(--green); }
+.task-card.bad { border-left-color: var(--red); }
+.task-head { display: flex; align-items: center; gap: 8px; }
+.task-head b { flex: 1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--brand); }
+.task-card.ok .task-dot { background: var(--green); }
+.task-card.bad .task-dot { background: var(--red); }
+.task-card.run .task-dot { animation: taskPulse 1.2s ease-in-out infinite; }
+@keyframes taskPulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+.task-close {
+  border: 0; background: transparent; padding: 0 2px; cursor: pointer;
+  color: #98a2b3; font-size: 16px; line-height: 1;
+}
+.task-close:hover { color: #475467; }
+.task-meta { margin-top: 4px; color: var(--muted); font-size: 12px; }
+.task-bar { margin-top: 8px; height: 5px; border-radius: 999px; background: #eef2f8; overflow: hidden; }
+.task-bar i { display: block; height: 100%; background: var(--brand); transition: width .3s ease; }
+.task-card.ok .task-bar i { background: var(--green); }
+.task-card.bad .task-bar i { background: var(--red); }
+.task-error { margin-top: 6px; color: var(--red); font-size: 12px; line-height: 1.5; }
+
+@media (max-width: 760px) {
+  .preview-foot { flex-direction: column; align-items: flex-start; }
+  .preview-text { max-height: 42vh; }
+}

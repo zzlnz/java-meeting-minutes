@@ -15,6 +15,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -77,6 +78,27 @@ public class AiTaskService {
 
     public AiTaskVO get(String taskNo) {
         return toVO(load(taskNo));
+    }
+
+    /**
+     * 所有执行中的任务，供前端全局任务中心在页面刷新/切换后恢复。
+     * 任务本身跑在服务端线程池里，不依赖浏览器页面是否停留。
+     */
+    public List<AiTaskVO> running() {
+        List<AiTask> tasks = taskMapper.selectList(Wrappers.<AiTask>lambdaQuery()
+                .in(AiTask::getStatus, RUNNING)
+                .orderByAsc(AiTask::getId));
+        List<AiTaskVO> result = new ArrayList<>(tasks.size());
+        for (AiTask t : tasks) {
+            AiTaskVO vo = toVO(t);
+            try {
+                vo.setMeetingTitle(meetingService.getMeeting(t.getBizId()).getTitle());
+            } catch (BizException ignored) {
+                // 会议已被删除时仍展示任务，标题留空由前端兜底
+            }
+            result.add(vo);
+        }
+        return result;
     }
 
     /** 会议最近一次 AI 任务，用于刷新页面后恢复进度；没有任务时返回 null。 */

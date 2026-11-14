@@ -266,7 +266,7 @@ flowchart LR
    - 摘要、议题、决策、待办四块；底部固定「仅保存草稿 / 取消 / 保存并发布」；
    - `saveMinutes(mode, publishNow)` 收集表单，`POST` 或 `PUT /api/minutes`。
 3. **AI 识别摘要**：编辑器的「AI 识别议题/决策/待办」按钮调用 `POST /api/minutes/ai/extract?userId=`，返回结果只填表单，不落库；已有内容会先 `window.confirm` 提示替换。
-4. **AI 生成纪要**：详情页上传录音/文字稿后，若会议已结束自动 `POST /api/ai/task?meetingId=`；未结束时只保存素材并提示结束后自动生成。`pollTask()` 每 2 秒查 `GET /api/ai/task/{taskNo}`；进入详情时 `GET /api/ai/task/latest?meetingId=` 恢复进行中/失败状态。
+4. **AI 生成纪要**：详情页上传录音/文字稿后，若会议已结束自动 `POST /api/ai/task?meetingId=`；未结束时只保存素材并提示结束后自动生成。前端使用**全局任务中心**：`trackTask()` 把任务放进 `state.tasks`（Map），全局只保留一个 2 秒轮询器 `pollTrackedTasks()`，切页面/路由不会清掉任务；右下角 `#taskDock` 展示进度，任务完成/失败后保留结果卡片，点击可回到对应会议。进入详情时 `GET /api/ai/task/latest?meetingId=` 恢复该会议的进行中/失败状态；页面刷新时 `GET /api/ai/task/running` 恢复所有执行中任务。
 5. **待办派发**：工作台「我发起的待确认」、会议详情「待办确认」、待办中心「我发起的」共用 `openDispatchModal(todoId)`；确认后 `POST /api/todo/{id}/dispatch?operatorId=`。批量走 `POST /api/todo/dispatch-batch?operatorId=`。
 6. **待办执行**：待办中心默认落「待我处理」；`todoActions(t)` 根据当前用户和状态只生成一个主按钮（接单/开始/完成/改派/确认派发），取消等次要操作收进行内「更多」。
 
@@ -404,6 +404,7 @@ erDiagram
 |---|---|---|
 | `POST` | `/api/ai/task?meetingId=` | 要求已有 `audioPath` 或 `transcript`；同会议不能有运行中任务；返回 `taskNo` |
 | `GET` | `/api/ai/task/latest?meetingId=` | 最近一次任务，用于刷新后恢复进度；无任务返回 `null` |
+| `GET` | `/api/ai/task/running` | 所有执行中的任务（含会议标题），页面刷新后恢复全局任务中心 |
 | `GET` | `/api/ai/task/{taskNo}` | 轮询状态/进度/错误/耗时 |
 | `POST` | `/api/ai/task/{taskNo}/retry` | 只有 `FAILED` 可重试 |
 
@@ -419,6 +420,10 @@ erDiagram
 | `DELETE` | `/api/file/{id}?operatorId=` | 删除记录与磁盘文件 |
 | `POST` | `/api/file/batch-delete?operatorId=` | 批量删除 |
 | `POST` | `/api/file/{id}/parse?operatorId=` | 以该文件为输入创建 AI 任务，回写 `meeting.audio_path/transcript` |
+| `GET` | `/api/file/{id}/preview` | 录音在线播放；支持 `Range`，返回 `206 Partial Content`，可直接给 `<audio>` 使用 |
+| `GET` | `/api/file/{id}/text` | 文字稿内容：`TEXT` 读磁盘文件，`AUDIO` 返回会议转写全文 |
+
+前端文件列表的文件名与「预览」按钮会打开非全屏 `.preview-modal`：录音展示 `<audio controls>` + 文字稿，纯文字稿只展示文本；支持右上角 ×、底部关闭和点击遮罩关闭，关闭时 `pause()` 音频并移除 Esc 监听。
 
 权限：ADMIN、会议组织者或上传人。启动时 `MeetingFileSchemaInitializer` 执行幂等建表，失败只告警。
 解析任务由 `AiTaskService.trigger` 在当前事务提交后触发，避免异步线程读不到 `ai_task` 记录。

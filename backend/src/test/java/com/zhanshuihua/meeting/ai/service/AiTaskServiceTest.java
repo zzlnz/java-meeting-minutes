@@ -101,4 +101,25 @@ class AiTaskServiceTest {
 
         assertEquals(400, ex.getCode());
     }
+
+    @Test
+    @DisplayName("running 返回执行中任务并带会议标题")
+    void runningReturnsActiveTasksWithMeetingTitle() {
+        AiTask t = new AiTask();
+        t.setTaskNo("run-1");
+        t.setBizId(1L);
+        t.setStatus("EXTRACTING");
+        t.setProgress(40);
+        when(taskMapper.selectList(any())).thenReturn(List.of(t));
+        Meeting m = new Meeting();
+        m.setId(1L);
+        m.setTitle("登录模块评审会");
+        when(meetingService.getMeeting(1L)).thenReturn(m);
+
+        var list = service.running();
+
+        assertEquals(1, list.size());
+        assertEquals("run-1", list.get(0).getTaskNo());
+        assertEquals("登录模块评审会", list.get(0).getMeetingTitle());
+    }
 }

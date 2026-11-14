@@ -15,9 +15,15 @@ import com.zhanshuihua.meeting.org.mapper.SysUserMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.multipart.MultipartFile;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -27,6 +33,9 @@ import static org.mockito.Mockito.when;
 
 @DisplayName("FileService 文件解析")
 class FileServiceTest {
+
+    @TempDir
+    Path tempDir;
 
     private MeetingFileMapper fileMapper;
     private MeetingMapper meetingMapper;
@@ -44,6 +53,7 @@ class FileServiceTest {
         userMapper = mock(SysUserMapper.class);
         service = new FileService(fileMapper, meetingMapper, meetingService,
                 aiTaskService, userMapper, mock(AuditService.class));
+        ReflectionTestUtils.setField(service, "uploadDir", tempDir.toString());
     }
 
     @Test
@@ -187,12 +197,70 @@ class FileServiceTest {
         assertEquals(400, ex.getCode());
     }
 
+    @Test
+    @DisplayName("录音预览返回磁盘文件路径")
+    void previewAudioReturnsExistingFile() throws Exception {
+        Path audio = tempDir.resolve("a.mp3");
+        Files.write(audio, new byte[]{1, 2, 3});
+        when(fileMapper.selectById(1L)).thenReturn(file(1L, 2L, "AUDIO", "SUCCESS"));
+
+        Path path = service.previewPath(1L);
+
+        assertEquals(audio.toAbsolutePath().normalize(), path);
+    }
+
+    @Test
+    @DisplayName("非录音文件不支持在线播放")
+    void previewTextFileRejected() {
+        when(fileMapper.selectById(1L)).thenReturn(file(1L, 2L, "TEXT", "SUCCESS"));
+
+        BizException ex = assertThrows(BizException.class, () -> service.previewPath(1L));
+
+        assertEquals(400, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("磁盘文件缺失时预览返回 404")
+    void previewMissingFile() {
+        when(fileMapper.selectById(1L)).thenReturn(file(1L, 2L, "AUDIO", "SUCCESS"));
+
+        BizException ex = assertThrows(BizException.class, () -> service.previewPath(1L));
+
+        assertEquals(404, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("录音的文字稿预览返回会议转写全文")
+    void audioTextReturnsMeetingTranscript() {
+        when(fileMapper.selectById(1L)).thenReturn(file(1L, 2L, "AUDIO", "SUCCESS"));
+        Meeting m = meeting(2L, 1L);
+        m.setTranscript("这是会议转写全文");
+        when(meetingService.getMeeting(2L)).thenReturn(m);
+
+        Map<String, Object> data = service.text(1L);
+
+        assertEquals("这是会议转写全文", data.get("content"));
+        assertEquals("a.mp3", data.get("fileName"));
+    }
+
+    @Test
+    @DisplayName("文字稿文件预览返回文件内容")
+    void textFilePreviewReturnsContent() throws Exception {
+        Files.writeString(tempDir.resolve("a.txt"), "手工录入的文字稿");
+        when(fileMapper.selectById(1L)).thenReturn(file(1L, 2L, "TEXT", "SUCCESS"));
+
+        Map<String, Object> data = service.text(1L);
+
+        assertEquals("手工录入的文字稿", data.get("content"));
+    }
+
     private MeetingFile file(Long id, Long meetingId, String category, String status) {
         MeetingFile f = new MeetingFile();
         f.setId(id);
         f.setMeetingId(meetingId);
         f.setCategory(category);
         f.setParseStatus(status);
+        f.setStoredName("TEXT".equals(category) ? "a.txt" : "a.mp3");
         f.setFilePath("uploads/a.mp3");
         f.setOriginalName("a.mp3");
         f.setFileSize(100L);

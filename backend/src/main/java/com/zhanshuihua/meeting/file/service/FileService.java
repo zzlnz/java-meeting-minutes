@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -159,6 +160,38 @@ public class FileService {
         fileMapper.updateById(f);
         auditService.record(operatorId, "FILE", "PARSE", id, "开始解析：" + f.getOriginalName());
         return task;
+    }
+
+    /** 音频在线播放：返回磁盘文件路径，非音频或文件不存在时报错 */
+    public Path previewPath(Long id) {
+        MeetingFile f = get(id);
+        if (!"AUDIO".equals(f.getCategory())) {
+            throw new BizException("只有录音文件支持在线播放");
+        }
+        Path dir = Paths.get(uploadDir).toAbsolutePath().normalize();
+        Path target = dir.resolve(f.getStoredName()).normalize();
+        if (!target.startsWith(dir) || !Files.exists(target)) {
+            throw new BizException(404, "文件不存在或已被删除");
+        }
+        return target;
+    }
+
+    /** 文字稿预览：TEXT 读文件，AUDIO 返回会议转写全文 */
+    public Map<String, Object> text(Long id) {
+        MeetingFile f = get(id);
+        String content;
+        if ("TEXT".equals(f.getCategory())) {
+            content = readText(f);
+        } else {
+            Meeting m = meetingService.getMeeting(f.getMeetingId());
+            content = m.getTranscript();
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("id", f.getId());
+        data.put("fileName", f.getOriginalName());
+        data.put("category", f.getCategory());
+        data.put("content", content == null ? "" : content);
+        return data;
     }
 
     private Long saveOne(Meeting m, MultipartFile file, Long uploadedBy) {

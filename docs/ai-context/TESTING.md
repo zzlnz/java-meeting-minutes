@@ -11,13 +11,13 @@
 | 操作系统 | macOS |
 | JDK | Java 17 |
 | 构建 | Maven（项目提供 `mvn` 命令；历史构建使用 `-DskipTests package`） |
-| 数据库 | MySQL 8.4，库 `meeting_ai`，当前实际 11 张表 |
+| 数据库 | MySQL 8.4，库 `meeting_ai`，当前实际 12 张表 |
 | 后端 | Spring Boot 3.3.5，端口 8080 |
 | 前端 | 原生 HTML/CSS/JS，浏览器访问 `http://localhost:8080/app.html` |
 | ASR | `mlx-community/whisper-large-v3-turbo`（`ai.asr.provider=whisper`） |
 | LLM | Ollama `qwen3.5:9b`（`http://127.0.0.1:11434`） |
 | 测试数据 | 演示录音 `会议录音.mp3`（70.7 秒，单人朗读）；当前数据库另有工作数据 |
-| 自动化测试 | 8 个测试类、69 个用例；`mvn test` 全通过（2026-11-14） |
+| 自动化测试 | 8 个测试类、75 个用例；`mvn test` 全通过（2026-11-14） |
 
 ## 2. 测试工具与命令
 
@@ -93,7 +93,7 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | AI 流水线 | 历史 + 数据 | 4 条 `ai_task SUCCESS` |
 | 待办派发/执行 | 手工 | 草稿、派发、接单、开始、完成、改派 |
 | 通知/审计 | 手工 + 数据 | 站内信、`operation_log` |
-| 自动化回归 | 8 类 / 69 用例 | 日期解析、人名对齐、长文本切块、会议/待办/纪要核心规则、AI 任务查询、文件解析、边界与并发 |
+| 自动化回归 | 8 类 / 75 用例 | 日期解析、人名对齐、长文本切块、会议/待办/纪要核心规则、AI 任务查询、文件解析/预览、边界与并发 |
 | 权限负向 | 手工 + 单测 | 会议编辑/删除/状态、待办更新/删除、数据范围（T-28–T-30） |
 | 性能/并发 | 部分覆盖 | 并发派发 10 请求：1 成功、9 冲突；会议状态并发与 AI 线程池未压测 |
 
@@ -133,7 +133,7 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | T-23 | 站内信 | 派发/发布后查看消息中心 | 未读、可标记已读、全部已读 | 历史 UI 点测；DB 有 39 条 | 通过（历史） | `notify_message` |
 | T-24 | 审计 | 派发/发布/状态变更后查 `operation_log` | 有对应 module/action | 当前 DB 34 条 | 通过（当前数据） | `operation_log` |
 | T-25 | AI 关闭/模型失败降级 | 停 Ollama 或 `ai.enabled=false` | 任务 FAILED，业务仍可用 | 历史设计验证；最近未复跑 | 未验证 | `LlmClient` 异常路径 |
-| T-26 | 自动化测试 | `cd backend && mvn test` | 测试类全部通过 | 2026-11-14 20:36 实测：8 个测试类、69 个用例，`Tests run: 69, Failures: 0, Errors: 0, Skipped: 0`；`BUILD SUCCESS` | 通过（当前） | `backend/src/test/java/**` |
+| T-26 | 自动化测试 | `cd backend && mvn test` | 测试类全部通过 | 2026-11-14 21:05 复跑：8 个测试类、75 个用例，`Tests run: 75, Failures: 0, Errors: 0, Skipped: 0`；此前 20:36 为 69 个用例 | 通过（当前） | `backend/src/test/java/**` |
 | T-27 | Git 追溯 | `git log --oneline` | 有提交历史 | 2026-11-14 已初始化 `main`，基线提交 `0a356b0`；历史起点晚于项目早期改动 | 通过（当前） | `git status` / `git log` |
 | T-28 | 会议权限负向（删除/状态） | `DELETE` / `status` 不带或带错误 `operatorId` | 缺少操作人 400；非组织者 403 | 2026-11-14 19:25 实测：无 `operatorId` → `code=400 缺少操作人`；EMPLOYEE 4 操作 organizer=1 的会议 10 → `code=403`；组织者 4 对临时会议 14 开始/取消成功，非组织者 6 改状态/删除 → 403，组织者删除成功、随后查询 404 | 通过（当前运行） | `MeetingController`、`MeetingService` |
 | T-29 | 待办更新/删除权限 | `PUT/DELETE /api/todo/{id}` 不带或带错误 `operatorId` | 缺少操作人 401；非本人 403 | 2026-11-14 19:25 实测：待办 27（creator=1）无 `operatorId` → `code=401 操作人不存在`；EMPLOYEE 4 → `code=403`；临时待办 28 由创建人 4 更新/删除成功，删除后查询 404 | 通过（当前运行） | `TodoController`、`TodoService` |
@@ -158,6 +158,8 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | T-48 | 录音全链路（ASR） | 临时会议 22 上传 mp3 → 解析 | ASR 转写 + 结构化纪要 + 待办草稿 | 2026-11-14 20:26 实测：任务 `SUCCESS`（26.6s，含 TRANSCRIBING）；文件 `AUDIO/SUCCESS`；会议 `DRAFT` 且 `hasTranscript=true`；纪要 `AI/DRAFT`，摘要 200+ 字、议题 2、决策 2；待办 4 条 `AI/DRAFT`。会议无参会人，姓名不在白名单，故待办待指派（符合人名白名单规则） | 通过（当前运行） | `FileService.parse` → `TranscribeService` → `MinutesPipeline` |
 | T-49 | 并发重复派发 | 10 个并发请求派发同一草稿 | 只有 1 个成功，其余 409 | 2026-11-14 20:36 实测：修复前所有请求进入业务逻辑；条件更新后 `{code=0:1, code=409:9}`，最终 `PENDING/DISPATCHED` 唯一 | 通过（当前运行） | `TodoService.dispatchInternal` |
 | T-50 | 演示数据重置 | 执行 `db/demo_dataset.sql` 后查行数与页面 | 清空后 10 表为 0；落库 5/18/2/2/7/7/2/3/2/6 | 2026-11-14 20:49 实测：清空校验全部 0；落库 meeting=5、participant=18、file=2、minutes=2、todo=7、notify=7、ai_task=2、ai_artifact=3、ai_call_log=2、operation_log=6；接口与页面 5 项验证通过 | 通过（当前运行） | `db/demo_dataset.sql` |
+| T-51 | 录音/文字稿预览 | 打开会议 3 → 点文件名/预览 → 播放、关闭；`curl` 预览接口 | 弹窗非全屏，含音频播放器与文字稿；遮罩可关闭；Range 返回 206 | 2026-11-14 21:15 实测：`GET /api/file/3/preview` 返回 `200 audio/mpeg`、`Content-Length=2828010`；`Range: bytes=0-1023` 返回 `206`、`Content-Range: bytes 0-1023/2828010`、1024 字节；`GET /api/file/3/text` 返回转写全文。浏览器实测：会议录音.mp3 弹窗含播放器（0:00/1:10）与文字稿，点遮罩关闭；asr_test.txt 弹窗仅显示文本内容 | 通过（当前运行） | `FileController.preview/text`、`app.js previewFile` |
+| T-52 | 跨页面任务持久化 | 插入临时运行中任务 → 首页显示 Dock → 切待办中心 → 任务转 SUCCESS → 点结果卡 | Dock 跨页面常驻；不刷新也能更新完成；可跳会议详情 | 2026-11-14 21:18 实测：`GET /api/ai/task/running` 返回 `产品需求评审/EXTRACTING/70%`；首页右下角 Dock 显示「产品需求评审 · 要点抽取 · 70%」，切到待办中心仍常驻；后台置 `SUCCESS` 后 60 秒内卡片变为「解析完成，点击查看结果」，点击跳转 `#meeting/3`。临时任务已删除 | 通过（当前运行） | `AiTaskController.running`、`app.js trackTask/renderTaskDock` |
 
 ## 5. 历史 AI 评测（不是本次回归）
 

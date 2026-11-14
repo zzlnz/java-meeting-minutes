@@ -13,9 +13,9 @@
 | AI 纪要 | 已实现，有成功任务与数据库产物 | 本地 whisper + Ollama；只产草稿，人工发布/派发 |
 | 摘要 AI 识别 | 已实现，手工验证过 | 手写摘要 → AI 填议题/决策/待办；不落库 |
 | 待办派发 | 已实现，手工验证过 | 草稿/已派发分离、批量、改派、接单/开始/完成 |
-| 自动化测试 | **未实现** | `backend/src/test` 无测试源码；构建 `-DskipTests` |
-| Git 版本管理 | **已建立** | 2026-11-14 初始化 `main`；基线提交 `0a356b0`；提交规范见 `docs/GIT_WORKFLOW.md` |
-| 当前服务 | **已恢复运行（2026-11-14 17:12）** | `localhost:8080` 已监听；`/api/health` 返回 `code=0`、`db=11` |
+| 自动化测试 | **已实现** | 8 个测试类、75 个用例；`mvn test` 全通过（2026-11-14） |
+| Git 版本管理 | **已建立** | 2026-11-14 初始化 `main`；当前功能分支 `feat/preview-task-dock`；提交规范见 `docs/GIT_WORKFLOW.md` |
+| 当前服务 | **运行中（2026-11-14 21:12 重启）** | `localhost:8080` 监听最新 jar；`/api/health` 可用 |
 | 文档 | 本次建立 | `docs/ai-context/` 六份文档 |
 
 结论：**课程演示主链基本完成，演示环境已于 2026-11-14 17:12 恢复；工程化、测试、权限加固尚未完成。** 不能表述为“项目全部做完”或“生产可交付”。
@@ -29,7 +29,7 @@
 | Spring Boot 启动类、异步、定时、Mapper 扫描 | `MeetingAiApplication.java` | 已实现；构建成功 |
 | `Result/PageResult/BizException/GlobalExceptionHandler` | `common/` | 已实现；前端按 `code` 判断 |
 | MyBatis-Plus 分页插件 | `MybatisPlusConfig.java` | 已实现 |
-| 数据库 11 张表 | `db/schema.sql`、当前 `meeting_ai` | 已建；实际 11 张 |
+| 数据库 12 张表 | `db/schema.sql`、当前 `meeting_ai` | 已建；实际 12 张 |
 | 部门树 / 员工 CRUD | `org/` | 已实现；页面可操作 |
 | BCrypt 登录 | `auth/AuthService.java` | 已实现；无 Session/Token |
 | 会议 CRUD、参会人、上传 | `meeting/` | 已实现；手工验证 |
@@ -115,6 +115,18 @@
 | 逾期 | 每天 09:00 + 手动扫描；只扫已派发 | `TodoScheduler`、`scanOverdue` |
 | 前端页签 | 待确认 / 待我接收 / 我负责 / 全部 | `renderTodos` |
 | 前端动作收敛 | 一行最多一个主按钮 + 更多 | `todoActions` |
+
+### 2.7 文件预览与后台任务中心（最近一轮）
+
+| 能力 | 实际实现 | 证据 |
+|---|---|---|
+| 录音在线播放 | `GET /api/file/{id}/preview` 直接流式输出；支持 `Range`，返回 206；`<audio>` 可拖动进度条 | `FileController.preview`；实测 `Content-Range: bytes 0-1023/2828010` |
+| 文字稿预览 | `GET /api/file/{id}/text`：TEXT 读文件，AUDIO 返回会议转写全文 | `FileService.text`；会议 3 实测返回全文 |
+| 预览弹窗 | 文件名/「预览」按钮打开 `.preview-modal`；录音含播放器 + 文字稿，文字稿只展示文本；支持 ×、底部关闭、点击遮罩、Esc | `app.js previewFile/cleanupModalRoot`；浏览器实测通过 |
+| 任务持久化 | 解析任务仍在服务端 `@Async("aiExecutor")` 执行，不随页面销毁；前端 `state.tasks(Map)` + 单轮询器跟踪多个任务 | `AiTaskRunner.run`、`app.js pollTrackedTasks` |
+| 跨页面进度 | 右下角 `#taskDock` 常驻，切路由不清任务；完成/失败保留 2 分钟结果卡，点击回会议详情 | 浏览器实测：工作台→待办中心仍常驻；后台转 SUCCESS 后卡片自动更新并可跳 `#meeting/3` |
+| 刷新恢复 | `GET /api/ai/task/running` 返回所有执行中任务（带会议标题） | `AiTaskController.running`；实测返回 `产品需求评审/EXTRACTING/70%` |
+| 无内存泄漏 | 全局只有一个 `setInterval`；`beforeunload` 清理轮询、结果卡定时器与 Esc 监听；预览关闭时暂停并卸载音频 | `app.js stopTaskPoller/cleanupModalRoot` |
 
 ## 3. 已实现但尚未复验
 
@@ -239,6 +251,8 @@
 | 页面最小回归 | 2026-11-14 17:12–17:15 完成：会议/待办/组织/消息四页、会议详情、新建会议弹窗均正常；控制台无报错 |
 
 ## 8. 最近完成的工作（按时间倒序）
+
+**2026-11-14 21:20 文件预览与后台任务持久化**：新增 `GET /api/file/{id}/preview`（流式 + Range 206）和 `GET /api/file/{id}/text`；会议文件列表支持点文件名/「预览」打开非全屏弹窗，录音含 `<audio controls>` 与对应文字稿，文字稿只读展示，支持 ×/底部按钮/遮罩/Esc 关闭并在关闭时销毁音频。前端轮询从单例 `pollTimer` 改为全局 `state.tasks` Map + 单一轮询器 + 右下角任务 Dock，切换路由不再清除任务；新增 `GET /api/ai/task/running`，页面刷新可恢复执行中任务；任务完成不强制跳转，结果卡保留 2 分钟可点击回到会议。新增 6 个单元测试（FileService 预览/文本 5 个、AiTaskService running 1 个），`mvn test` 75/75 通过；T-51/T-52 浏览器实测通过；临时测试任务已清理。
 
 **2026-11-14 20:50 演示数据重置**：执行 `db/demo_dataset.sql`，10 张业务/日志表清空后行数全部为 0；写入 5 场会议（覆盖 5 种状态）、18 条参会人、2 个文件、2 份纪要、7 条待办、7 条通知、2 个 AI 任务与审计；接口与页面验证通过。执行前备份：`~/meeting_ai_backup_20261114_204915.sql`。
 

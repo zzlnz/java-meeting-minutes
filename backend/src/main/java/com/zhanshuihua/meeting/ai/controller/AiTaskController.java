@@ -11,6 +11,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/api/ai/task")
 @RequiredArgsConstructor
@@ -26,6 +28,12 @@ public class AiTaskController {
     @GetMapping("/latest")
     public Result<AiTaskVO> latest(@RequestParam Long meetingId) {
         return Result.ok(aiTaskService.latest(meetingId));
+    }
+
+    /** 所有执行中的任务，供前端任务中心在任意页面恢复进度 */
+    @GetMapping("/running")
+    public Result<List<AiTaskVO>> running() {
+        return Result.ok(aiTaskService.running());
     }
 
     @GetMapping("/{taskNo}")

@@ -10,6 +10,7 @@ public class AiTaskVO {
 
     private String taskNo;
     private Long meetingId;
+    private String meetingTitle;
     private String status;
     private String stage;
     private Integer progress;

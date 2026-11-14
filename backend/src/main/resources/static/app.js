@@ -45,7 +45,9 @@
     meetingTodos: [],
     minutes: null,
     minutesVersions: [],
-    pollTimer: null,
+    tasks: new Map(),
+    taskTimer: null,
+    previewEsc: null,
     uploadId: null,
     filterDept: null,
     todoTab: null,
@@ -218,6 +220,7 @@
 
   function modal(title, bodyHtml, onOk, okText, hideCancel = false, extraFootHtml = '') {
     const root = $('#modalRoot');
+    cleanupModalRoot();
     root.innerHTML = `
       <div class="mask">
         <div class="modal">
@@ -254,9 +257,24 @@
   }
 
   function closeModal() {
+    cleanupModalRoot();
     const root = $('#modalRoot');
     root.classList.remove('show');
     root.innerHTML = '';
+  }
+
+  /** 关闭弹窗前的统一清理：停止预览音频、移除 Esc 监听，避免内存泄漏 */
+  function cleanupModalRoot() {
+    const audio = $('#previewAudio');
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    }
+    if (state.previewEsc) {
+      document.removeEventListener('keydown', state.previewEsc);
+      state.previewEsc = null;
+    }
   }
 
   function flattenDepts(nodes, level, out) {
@@ -482,7 +500,7 @@
       return `<tr>
         <td><input type="checkbox" data-file-id="${f.id}"></td>
         <td>
-          <div class="content">${esc(f.originalName)}</div>
+          <div class="content"><button class="file-link" data-act="preview-file" data-id="${f.id}" title="预览${f.category === 'TEXT' ? '文字稿' : '录音和对应文字稿'}">${esc(f.originalName)}</button></div>
           <div class="sub">${f.category === 'TEXT' ? '文字稿' : '录音'} · ${esc(f.uploadedByName || '—')} · ${fmt(f.createdAt)}</div>
           <div class="file-tags">${tags}</div>
           ${f.errorMsg ? `<div class="file-error">${esc(f.errorMsg)}</div>` : ''}
@@ -490,6 +508,7 @@
         <td>${esc(f.fileSizeText || '—')}</td>
         <td><span class="pill ${st[1]}">${st[0]}</span></td>
         <td class="file-actions">
+          <button class="btn sm ghost" data-act="preview-file" data-id="${f.id}">预览</button>
           <button class="btn sm ${parsing ? '' : 'primary'}" data-act="parse-file" data-id="${f.id}" ${parsing ? 'disabled' : ''}>
             ${f.parseStatus === 'SUCCESS' ? '重新解析' : '解析'}
           </button>
@@ -611,11 +630,65 @@
     try {
       if (!silent) toast('正在创建解析任务…');
       const task = await api('/api/file/' + fileId + '/parse?operatorId=' + user.id, { method: 'POST' });
-      showAiProgress(0, 'QUEUED', '任务已创建，等待转写…');
-      pollTask(task.taskNo, state.meeting.id);
-      if (!silent) toast('已开始解析，可在上方查看进度');
+      trackTask(task, state.meeting ? state.meeting.title : '');
+      if (!silent) toast('已开始解析，任务在后台执行，可继续浏览其他页面');
     } catch (e) {
       toast(friendlyError(e), 'err');
+    }
+  }
+
+  /* ================= 文件预览 ================= */
+
+  async function previewFile(id) {
+    const f = (state.meetingFiles || []).find((x) => Number(x.id) === Number(id));
+    if (!f) return;
+    const isAudio = f.category === 'AUDIO';
+    const root = $('#modalRoot');
+    cleanupModalRoot();
+    root.innerHTML = `
+      <div class="mask">
+        <div class="modal preview-modal" role="dialog" aria-modal="true" aria-label="${esc(f.originalName)}">
+          <div class="preview-head">
+            <div>
+              <h3>${esc(f.originalName)}</h3>
+              <div class="sub">${isAudio ? '录音 · 在线播放与对应文字稿' : '文字稿 · 纯文本预览'}</div>
+            </div>
+            <button class="preview-close" id="previewClose" title="关闭">×</button>
+          </div>
+          ${isAudio ? `<audio id="previewAudio" class="preview-audio" controls preload="metadata"
+            src="/api/file/${f.id}/preview"></audio>` : ''}
+          <div class="preview-text-head">${isAudio ? '对应文字稿' : '文件内容'}</div>
+          <pre class="preview-text" id="previewText">加载中…</pre>
+          <div class="preview-foot">
+            <span class="muted">${isAudio
+              ? '文字稿来自会议转写结果，解析完成后自动更新。'
+              : '仅展示文本内容，不会修改文件。'}</span>
+            <button class="btn ghost" id="previewCloseBtn">关闭</button>
+          </div>
+        </div>
+      </div>`;
+    root.classList.add('show');
+    const close = () => closeModal();
+    root.querySelector('.mask').addEventListener('click', (e) => {
+      if (e.target.classList.contains('mask')) close();
+    });
+    $('#previewClose').onclick = close;
+    $('#previewCloseBtn').onclick = close;
+    state.previewEsc = (e) => {
+      if (e.key === 'Escape') close();
+    };
+    document.addEventListener('keydown', state.previewEsc);
+
+    try {
+      const data = await api('/api/file/' + f.id + '/text');
+      const box = $('#previewText');
+      if (!box) return;
+      box.textContent = data.content || (isAudio
+        ? '还没有文字稿。完成一次「解析」后，这里会显示对应文字稿。'
+        : '（文件内容为空）');
+    } catch (e) {
+      const box = $('#previewText');
+      if (box) box.textContent = '加载失败：' + e.message;
     }
   }
 
@@ -1006,27 +1079,30 @@
     try {
       const existing = await api('/api/ai/task/latest?meetingId=' + id).catch(() => null);
       if (existing && isAiRunning(existing.status)) {
-        showAiProgress(existing.progress || 0, existing.stage || existing.status, '恢复进行中的任务…');
-        pollTask(existing.taskNo, id);
-        toast('已有任务进行中，正在恢复进度');
+        trackTask(existing, state.meeting ? state.meeting.title : '');
+        toast('已有任务在后台执行，可在右下角查看进度');
         return;
       }
       const task = await api('/api/ai/task?meetingId=' + id, { method: 'POST' });
-      showAiProgress(0, 'QUEUED', '任务已创建，等待转写…');
-      pollTask(task.taskNo, id);
+      trackTask(task, state.meeting ? state.meeting.title : '');
     } catch (e) {
       toast(e.message, 'err');
     }
   }
 
-  /** 刷新或重新进入详情时，恢复最近一次 AI 任务的进度/失败提示 */
+  /** 进入详情时恢复该会议的任务进度（全局任务中心已跟踪的直接复用） */
   async function restoreAiProgress(id) {
     try {
+      const tracked = Array.from(state.tasks.values())
+        .find((t) => Number(t.meetingId) === Number(id) && isAiRunning(t.status));
+      if (tracked) {
+        syncDetailProgress(tracked);
+        return;
+      }
       const t = await api('/api/ai/task/latest?meetingId=' + id);
       if (!t) return;
       if (isAiRunning(t.status)) {
-        showAiProgress(t.progress || 0, t.stage || t.status, '恢复进行中的任务…');
-        pollTask(t.taskNo, id);
+        trackTask(t, state.meeting && Number(state.meeting.id) === Number(id) ? state.meeting.title : '');
       } else if (t.status === 'FAILED') {
         showAiProgress(t.progress || 0, t.stage || 'FAILED',
           '上次生成失败：' + (t.errorMsg || '未知原因') + '；可用「重新生成纪要」重试，或改为手动写纪要');
@@ -1046,28 +1122,198 @@
     $('#aiHint').textContent = hint || '';
   }
 
-  async function pollTask(taskNo, meetingId) {
-    clearInterval(state.pollTimer);
-    state.pollTimer = setInterval(async () => {
+  /* ================= 全局任务中心 =================
+     解析任务跑在服务端线程池里，前端只负责跟踪进度：
+     所有任务集中在一个 Map，全局只有一个轮询器，
+     切换页面/路由不会清掉任务，也不会互相覆盖。 */
+
+  function trackTask(task, meetingTitle) {
+    if (!task || !task.taskNo) return null;
+    // 复用同一个对象，避免轮询进行中时被新对象替换导致进度丢失
+    let item = state.tasks.get(task.taskNo);
+    if (!item) {
+      item = { taskNo: task.taskNo, failures: 0 };
+      state.tasks.set(task.taskNo, item);
+    }
+    if (item.removeTimer) {
+      clearTimeout(item.removeTimer);
+      item.removeTimer = null;
+    }
+    Object.assign(item, {
+      meetingId: task.meetingId != null ? task.meetingId : item.meetingId,
+      meetingTitle: task.meetingTitle || meetingTitle || item.meetingTitle || '',
+      status: task.status || item.status || 'QUEUED',
+      stage: task.stage || item.stage || null,
+      progress: task.progress != null ? task.progress : (item.progress || 0),
+      errorMsg: task.errorMsg != null ? task.errorMsg : item.errorMsg,
+      costMs: task.costMs != null ? task.costMs : item.costMs,
+      failures: 0
+    });
+    if (!isAiRunning(item.status)) scheduleTaskDismiss(item);
+    renderTaskDock();
+    syncDetailProgress(item);
+    ensureTaskPoller();
+    return item;
+  }
+
+  function ensureTaskPoller() {
+    if (state.taskTimer) return;
+    state.taskTimer = setInterval(pollTrackedTasks, 2000);
+    pollTrackedTasks();
+  }
+
+  function stopTaskPoller() {
+    if (state.taskTimer) {
+      clearInterval(state.taskTimer);
+      state.taskTimer = null;
+    }
+  }
+
+  async function pollTrackedTasks() {
+    const active = Array.from(state.tasks.values()).filter((t) => isAiRunning(t.status));
+    if (!active.length) {
+      stopTaskPoller();
+      return;
+    }
+    let changed = false;
+    await Promise.all(active.map(async (t) => {
       try {
-        const t = await api('/api/ai/task/' + taskNo);
-        showAiProgress(t.progress || 0, t.stage || t.status, '状态：' + t.status + (t.costMs ? ' · 已耗时 ' + (t.costMs / 1000).toFixed(1) + 's' : ''));
-        if (t.status === 'SUCCESS') {
-          clearInterval(state.pollTimer);
-          showAiProgress(100, 'DONE', '生成完成，正在刷新…');
-          toast('AI 纪要生成完成');
-          setTimeout(() => openMeeting(meetingId), 600);
-        }
-        if (t.status === 'FAILED') {
-          clearInterval(state.pollTimer);
-          $('#aiHint').textContent = '失败：' + (t.errorMsg || '未知错误');
-          toast('AI 任务失败：' + (t.errorMsg || '').slice(0, 80), 'err');
-        }
+        const data = await api('/api/ai/task/' + t.taskNo);
+        if (!state.tasks.has(t.taskNo)) return; // 任务卡已被用户关闭
+        t.failures = 0;
+        const previous = t.status;
+        t.status = data.status;
+        t.stage = data.stage;
+        t.progress = data.progress == null ? 0 : data.progress;
+        t.errorMsg = data.errorMsg;
+        t.costMs = data.costMs;
+        if (data.meetingTitle) t.meetingTitle = data.meetingTitle;
+        changed = true;
+        if (!isAiRunning(t.status)) onTaskSettled(t, previous);
+        syncDetailProgress(t);
       } catch (e) {
-        clearInterval(state.pollTimer);
-        toast(e.message, 'err');
+        // 单次网络抖动不终止轮询；连续失败才判定失联，避免无限重试
+        t.failures = (t.failures || 0) + 1;
+        if (t.failures >= 5) {
+          t.status = 'FAILED';
+          t.errorMsg = '任务状态获取失败：' + e.message;
+          onTaskSettled(t, null);
+          syncDetailProgress(t);
+        }
       }
-    }, 2000);
+    }));
+    if (changed) renderTaskDock();
+  }
+
+  function taskTitle(t) {
+    return t.meetingTitle || ('会议 #' + t.meetingId);
+  }
+
+  function onTaskSettled(t, previous) {
+    if (previous === t.status) return;
+    if (t.status === 'SUCCESS') {
+      toast('「' + taskTitle(t) + '」解析完成');
+    } else if (t.status === 'FAILED') {
+      toast('「' + taskTitle(t) + '」解析失败：' + String(t.errorMsg || '未知错误').slice(0, 80), 'err');
+    }
+    if (isCurrentMeeting(t.meetingId)) refreshCurrentMeeting(t.meetingId);
+    scheduleTaskDismiss(t);
+  }
+
+  function scheduleTaskDismiss(t) {
+    if (t.removeTimer) clearTimeout(t.removeTimer);
+    // 结果卡片保留两分钟方便跨页面查看，也可点 × 立即关闭
+    t.removeTimer = setTimeout(() => {
+      if (state.tasks.get(t.taskNo) === t) state.tasks.delete(t.taskNo);
+      renderTaskDock();
+    }, 120000);
+  }
+
+  function dismissTask(taskNo) {
+    const t = state.tasks.get(taskNo);
+    if (t && t.removeTimer) clearTimeout(t.removeTimer);
+    state.tasks.delete(taskNo);
+    renderTaskDock();
+  }
+
+  function isCurrentMeeting(meetingId) {
+    return state.view === 'detail' && state.meeting
+      && Number(state.meeting.id) === Number(meetingId);
+  }
+
+  async function refreshCurrentMeeting(meetingId) {
+    if (!isCurrentMeeting(meetingId)) return;
+    await openMeeting(meetingId);
+  }
+
+  function syncDetailProgress(t) {
+    if (!isCurrentMeeting(t.meetingId)) return;
+    const box = $('#aiProgress');
+    if (!box) return;
+    if (isAiRunning(t.status)) {
+      showAiProgress(t.progress || 0, t.stage || t.status,
+        '状态：' + t.status + (t.costMs ? ' · 已耗时 ' + (t.costMs / 1000).toFixed(1) + 's' : ''));
+    } else if (t.status === 'SUCCESS') {
+      showAiProgress(100, 'DONE', '生成完成，纪要草稿已更新');
+    } else if (t.status === 'FAILED') {
+      showAiProgress(t.progress || 0, 'FAILED', '失败：' + (t.errorMsg || '未知错误'));
+    }
+  }
+
+  function renderTaskDock() {
+    const dock = $('#taskDock');
+    if (!dock) return;
+    const items = Array.from(state.tasks.values());
+    if (!items.length) {
+      dock.classList.remove('show');
+      dock.innerHTML = '';
+      return;
+    }
+    dock.innerHTML = items.map((t) => {
+      const running = isAiRunning(t.status);
+      const percent = t.status === 'SUCCESS' ? 100 : Math.min(100, t.progress || 0);
+      const stageText = t.stage ? (STAGES[t.stage] || t.stage) : (STAGES[t.status] || t.status);
+      const cls = t.status === 'SUCCESS' ? 'ok' : (t.status === 'FAILED' ? 'bad' : 'run');
+      return `<div class="task-card ${cls}" data-act="task-open" data-task="${esc(t.taskNo)}" title="点击查看任务所属会议">
+        <div class="task-head">
+          <span class="task-dot"></span>
+          <b>${esc(taskTitle(t))}</b>
+          ${running ? '' : `<button class="task-close" data-act="task-dismiss" data-task="${esc(t.taskNo)}" title="关闭">×</button>`}
+        </div>
+        <div class="task-meta">${running
+          ? esc(stageText) + ' · ' + percent + '%'
+          : (t.status === 'SUCCESS' ? '解析完成，点击查看结果' : '解析失败')}</div>
+        <div class="task-bar"><i style="width:${Math.max(2, percent)}%"></i></div>
+        ${t.status === 'FAILED' ? `<div class="task-error">${esc(String(t.errorMsg || '未知错误').slice(0, 70))}</div>` : ''}
+      </div>`;
+    }).join('');
+    dock.classList.add('show');
+  }
+
+  async function restoreRunningTasks() {
+    try {
+      const list = await api('/api/ai/task/running');
+      (list || []).forEach((t) => trackTask(t));
+    } catch (e) {
+      /* 任务中心恢复失败不影响主流程 */
+    }
+  }
+
+  function bindTaskDock() {
+    const dock = $('#taskDock');
+    if (!dock) return;
+    dock.addEventListener('click', (e) => {
+      const closeBtn = e.target.closest('[data-act="task-dismiss"]');
+      if (closeBtn) {
+        e.stopPropagation();
+        dismissTask(closeBtn.dataset.task);
+        return;
+      }
+      const card = e.target.closest('[data-act="task-open"]');
+      if (!card) return;
+      const t = state.tasks.get(card.dataset.task);
+      if (t && t.meetingId != null) openMeeting(t.meetingId);
+    });
   }
 
   /* ================= 弹窗表单 ================= */
@@ -2004,6 +2250,9 @@
         case 'parse-file':
           await doParseFile(id, false);
           break;
+        case 'preview-file':
+          await previewFile(id);
+          break;
         case 'edit-file-tags':
           await openFileTagsModal(id);
           break;
@@ -2142,6 +2391,14 @@
       b.onclick = () => setView(b.dataset.view);
     });
     $('#view').addEventListener('click', onViewClick);
+    bindTaskDock();
+    window.addEventListener('beforeunload', () => {
+      stopTaskPoller();
+      state.tasks.forEach((t) => {
+        if (t.removeTimer) clearTimeout(t.removeTimer);
+      });
+      cleanupModalRoot();
+    });
 
     try {
       await Promise.all([loadUsers(), loadDepts()]);
@@ -2155,6 +2412,8 @@
     } else {
       await setView(hash || 'home');
     }
+    // 页面刷新/重新进入时恢复后台正在跑的任务；任务本身不依赖当前页面
+    await restoreRunningTasks();
     refreshUnread();
     setInterval(refreshUnread, 30000);
   }
