@@ -157,6 +157,7 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | T-47 | 异步任务事务触发 | 解析接口在事务内创建任务 | 事务提交后任务开始执行 | 修复前任务一直 `QUEUED`、`startedAt=null`；改为 `afterCommit` 触发后 3 秒进入 `EXTRACTING`，12.7 秒 `SUCCESS` | 通过（当前运行） | `AiTaskService.trigger` |
 | T-48 | 录音全链路（ASR） | 临时会议 22 上传 mp3 → 解析 | ASR 转写 + 结构化纪要 + 待办草稿 | 2026-11-14 20:26 实测：任务 `SUCCESS`（26.6s，含 TRANSCRIBING）；文件 `AUDIO/SUCCESS`；会议 `DRAFT` 且 `hasTranscript=true`；纪要 `AI/DRAFT`，摘要 200+ 字、议题 2、决策 2；待办 4 条 `AI/DRAFT`。会议无参会人，姓名不在白名单，故待办待指派（符合人名白名单规则） | 通过（当前运行） | `FileService.parse` → `TranscribeService` → `MinutesPipeline` |
 | T-49 | 并发重复派发 | 10 个并发请求派发同一草稿 | 只有 1 个成功，其余 409 | 2026-11-14 20:36 实测：修复前所有请求进入业务逻辑；条件更新后 `{code=0:1, code=409:9}`，最终 `PENDING/DISPATCHED` 唯一 | 通过（当前运行） | `TodoService.dispatchInternal` |
+| T-50 | 演示数据重置 | 执行 `db/demo_dataset.sql` 后查行数与页面 | 清空后 10 表为 0；落库 5/18/2/2/7/7/2/3/2/6 | 2026-11-14 20:49 实测：清空校验全部 0；落库 meeting=5、participant=18、file=2、minutes=2、todo=7、notify=7、ai_task=2、ai_artifact=3、ai_call_log=2、operation_log=6；接口与页面 5 项验证通过 | 通过（当前运行） | `db/demo_dataset.sql` |
 
 ## 5. 历史 AI 评测（不是本次回归）
 
