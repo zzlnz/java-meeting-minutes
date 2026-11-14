@@ -4,6 +4,7 @@ import com.zhanshuihua.meeting.ai.dto.AiTaskVO;
 import com.zhanshuihua.meeting.ai.service.AiTaskService;
 import com.zhanshuihua.meeting.common.AuditService;
 import com.zhanshuihua.meeting.common.BizException;
+import com.zhanshuihua.meeting.file.dto.FileForm;
 import com.zhanshuihua.meeting.file.entity.MeetingFile;
 import com.zhanshuihua.meeting.file.mapper.MeetingFileMapper;
 import com.zhanshuihua.meeting.meeting.entity.Meeting;
@@ -14,6 +15,9 @@ import com.zhanshuihua.meeting.org.mapper.SysUserMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.web.multipart.MultipartFile;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -88,6 +92,99 @@ class FileServiceTest {
         BizException ex = assertThrows(BizException.class, () -> service.parse(1L, 9L));
 
         assertEquals(403, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("空文件列表被拒绝")
+    void emptyUploadRejected() {
+        when(meetingService.getMeeting(2L)).thenReturn(meeting(2L, 1L));
+        when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.upload(2L, new MultipartFile[0], 1L));
+
+        assertEquals(400, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("非法扩展名被拒绝")
+    void illegalExtensionRejected() {
+        when(meetingService.getMeeting(2L)).thenReturn(meeting(2L, 1L));
+        when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
+        MultipartFile file = new MockMultipartFile("files", "virus.exe",
+                "application/octet-stream", new byte[]{1, 2});
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.upload(2L, new MultipartFile[]{file}, 1L));
+
+        assertEquals(400, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("超过 2MB 的文字稿被拒绝")
+    void oversizedTextRejected() {
+        when(meetingService.getMeeting(2L)).thenReturn(meeting(2L, 1L));
+        when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
+        byte[] content = new byte[2 * 1024 * 1024 + 1];
+        MultipartFile file = new MockMultipartFile("files", "big.txt", "text/plain", content);
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.upload(2L, new MultipartFile[]{file}, 1L));
+
+        assertEquals(400, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("非法文件分类被拒绝")
+    void illegalCategoryRejected() {
+        when(fileMapper.selectById(1L)).thenReturn(file(1L, 2L, "AUDIO", "UPLOADED"));
+        when(meetingService.getMeeting(2L)).thenReturn(meeting(2L, 1L));
+        when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
+        FileForm form = new FileForm();
+        form.setCategory("VIDEO");
+
+        BizException ex = assertThrows(BizException.class, () -> service.update(1L, form, 1L));
+
+        assertEquals(400, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("标签最多保留 5 个且单个不超过 20 字")
+    void tagsAreNormalized() {
+        MeetingFile f = file(1L, 2L, "AUDIO", "UPLOADED");
+        when(fileMapper.selectById(1L)).thenReturn(f);
+        when(meetingService.getMeeting(2L)).thenReturn(meeting(2L, 1L));
+        when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
+        FileForm form = new FileForm();
+        form.setTags(java.util.List.of("111111111111111111111111", "b", "c", "d", "e", "f"));
+
+        service.update(1L, form, 1L);
+
+        ArgumentCaptor<MeetingFile> captor = ArgumentCaptor.forClass(MeetingFile.class);
+        verify(fileMapper).updateById(captor.capture());
+        String[] tags = captor.getValue().getTags().split(",");
+        assertEquals(5, tags.length);
+        assertEquals(20, tags[0].length());
+        assertEquals("b", tags[1]);
+    }
+
+    @Test
+    @DisplayName("删除不存在的文件返回 404")
+    void deleteMissingFile() {
+        when(fileMapper.selectById(99L)).thenReturn(null);
+
+        BizException ex = assertThrows(BizException.class, () -> service.delete(99L, 1L));
+
+        assertEquals(404, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("批量删除空列表被拒绝")
+    void batchDeleteEmptyRejected() {
+        BizException ex = assertThrows(BizException.class,
+                () -> service.batchDelete(java.util.List.of(), 1L));
+
+        assertEquals(400, ex.getCode());
     }
 
     private MeetingFile file(Long id, Long meetingId, String category, String status) {

@@ -17,7 +17,7 @@
 | ASR | `mlx-community/whisper-large-v3-turbo`（`ai.asr.provider=whisper`） |
 | LLM | Ollama `qwen3.5:9b`（`http://127.0.0.1:11434`） |
 | 测试数据 | 演示录音 `会议录音.mp3`（70.7 秒，单人朗读）；当前数据库另有工作数据 |
-| 自动化测试 | 8 个测试类、48 个用例；`mvn test` 全通过（2026-11-14） |
+| 自动化测试 | 8 个测试类、69 个用例；`mvn test` 全通过（2026-11-14） |
 
 ## 2. 测试工具与命令
 
@@ -93,9 +93,9 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | AI 流水线 | 历史 + 数据 | 4 条 `ai_task SUCCESS` |
 | 待办派发/执行 | 手工 | 草稿、派发、接单、开始、完成、改派 |
 | 通知/审计 | 手工 + 数据 | 站内信、`operation_log` |
-| 自动化回归 | 8 类 / 48 用例 | 日期解析、人名对齐、长文本切块、会议/待办/纪要核心规则、AI 任务查询、文件解析 |
+| 自动化回归 | 8 类 / 69 用例 | 日期解析、人名对齐、长文本切块、会议/待办/纪要核心规则、AI 任务查询、文件解析、边界与并发 |
 | 权限负向 | 手工 + 单测 | 会议编辑/删除/状态、待办更新/删除、数据范围（T-28–T-30） |
-| 性能/并发 | 未覆盖 | 无压测；AI 线程池未做并发验证 |
+| 性能/并发 | 部分覆盖 | 并发派发 10 请求：1 成功、9 冲突；会议状态并发与 AI 线程池未压测 |
 
 ## 4. 测试用例与结果
 
@@ -133,7 +133,7 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | T-23 | 站内信 | 派发/发布后查看消息中心 | 未读、可标记已读、全部已读 | 历史 UI 点测；DB 有 39 条 | 通过（历史） | `notify_message` |
 | T-24 | 审计 | 派发/发布/状态变更后查 `operation_log` | 有对应 module/action | 当前 DB 34 条 | 通过（当前数据） | `operation_log` |
 | T-25 | AI 关闭/模型失败降级 | 停 Ollama 或 `ai.enabled=false` | 任务 FAILED，业务仍可用 | 历史设计验证；最近未复跑 | 未验证 | `LlmClient` 异常路径 |
-| T-26 | 自动化测试 | `cd backend && mvn test` | 测试类全部通过 | 2026-11-14 20:27 实测：8 个测试类、48 个用例，`Tests run: 48, Failures: 0, Errors: 0, Skipped: 0`；`BUILD SUCCESS` | 通过（当前） | `backend/src/test/java/**` |
+| T-26 | 自动化测试 | `cd backend && mvn test` | 测试类全部通过 | 2026-11-14 20:36 实测：8 个测试类、69 个用例，`Tests run: 69, Failures: 0, Errors: 0, Skipped: 0`；`BUILD SUCCESS` | 通过（当前） | `backend/src/test/java/**` |
 | T-27 | Git 追溯 | `git log --oneline` | 有提交历史 | 2026-11-14 已初始化 `main`，基线提交 `0a356b0`；历史起点晚于项目早期改动 | 通过（当前） | `git status` / `git log` |
 | T-28 | 会议权限负向（删除/状态） | `DELETE` / `status` 不带或带错误 `operatorId` | 缺少操作人 400；非组织者 403 | 2026-11-14 19:25 实测：无 `operatorId` → `code=400 缺少操作人`；EMPLOYEE 4 操作 organizer=1 的会议 10 → `code=403`；组织者 4 对临时会议 14 开始/取消成功，非组织者 6 改状态/删除 → 403，组织者删除成功、随后查询 404 | 通过（当前运行） | `MeetingController`、`MeetingService` |
 | T-29 | 待办更新/删除权限 | `PUT/DELETE /api/todo/{id}` 不带或带错误 `operatorId` | 缺少操作人 401；非本人 403 | 2026-11-14 19:25 实测：待办 27（creator=1）无 `operatorId` → `code=401 操作人不存在`；EMPLOYEE 4 → `code=403`；临时待办 28 由创建人 4 更新/删除成功，删除后查询 404 | 通过（当前运行） | `TodoController`、`TodoService` |
@@ -156,6 +156,7 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | T-46 | 全链路（真实解析） | 临时会议 21 上传 txt → 解析 → 派发 → 通知 | 纪要/议题/决策结构化；待办自动分配；派发后收到站内信 | 2026-11-14 20:23 实测：任务 `SUCCESS`（12.7s）；纪要 `AI/DRAFT`，摘要含结论，议题/决策各 1 条；AI 待办自动分配陈志强；派发王五后 `TODO_ASSIGNED bizId=33`；页面显示文件「已解析」、AI 摘要、待办负责人王五 | 通过（当前运行） | `FileService.parse` → `AiTaskRunner` → `TodoService.dispatch` → `NotifyService` |
 | T-47 | 异步任务事务触发 | 解析接口在事务内创建任务 | 事务提交后任务开始执行 | 修复前任务一直 `QUEUED`、`startedAt=null`；改为 `afterCommit` 触发后 3 秒进入 `EXTRACTING`，12.7 秒 `SUCCESS` | 通过（当前运行） | `AiTaskService.trigger` |
 | T-48 | 录音全链路（ASR） | 临时会议 22 上传 mp3 → 解析 | ASR 转写 + 结构化纪要 + 待办草稿 | 2026-11-14 20:26 实测：任务 `SUCCESS`（26.6s，含 TRANSCRIBING）；文件 `AUDIO/SUCCESS`；会议 `DRAFT` 且 `hasTranscript=true`；纪要 `AI/DRAFT`，摘要 200+ 字、议题 2、决策 2；待办 4 条 `AI/DRAFT`。会议无参会人，姓名不在白名单，故待办待指派（符合人名白名单规则） | 通过（当前运行） | `FileService.parse` → `TranscribeService` → `MinutesPipeline` |
+| T-49 | 并发重复派发 | 10 个并发请求派发同一草稿 | 只有 1 个成功，其余 409 | 2026-11-14 20:36 实测：修复前所有请求进入业务逻辑；条件更新后 `{code=0:1, code=409:9}`，最终 `PENDING/DISPATCHED` 唯一 | 通过（当前运行） | `TodoService.dispatchInternal` |
 
 ## 5. 历史 AI 评测（不是本次回归）
 

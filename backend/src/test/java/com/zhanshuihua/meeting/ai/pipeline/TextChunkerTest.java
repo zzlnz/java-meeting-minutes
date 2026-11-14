@@ -54,4 +54,33 @@ class TextChunkerTest {
         assertEquals(1000, String.join("", chunks).length());
         chunks.forEach((c) -> assertTrue(c.length() <= 300));
     }
+
+    @Test
+    @DisplayName("长度恰好等于上限时不切分")
+    void exactLimitKeepsSingleChunk() {
+        String text = "a".repeat(300);
+
+        List<String> chunks = chunker.split(text, 300, 50);
+
+        assertEquals(1, chunks.size());
+        assertEquals(300, chunks.get(0).length());
+    }
+
+    @Test
+    @DisplayName("块大小低于 200 时按下限 200 处理")
+    void tinySizeFallsBackToMinimum() {
+        List<String> chunks = chunker.split("a".repeat(500), 50, 10);
+
+        assertTrue(chunks.size() >= 3);
+        chunks.forEach((c) -> assertTrue(c.length() <= 200));
+    }
+
+    @Test
+    @DisplayName("重叠超过限制时被收敛")
+    void oversizedOverlapIsCapped() {
+        List<String> chunks = chunker.split("a".repeat(1000), 300, 9999);
+
+        assertTrue(chunks.size() >= 4);
+        chunks.forEach((c) -> assertTrue(c.length() <= 300));
+    }
 }

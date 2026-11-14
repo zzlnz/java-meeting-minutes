@@ -325,6 +325,21 @@ public class TodoService {
             throw new BizException("必须指定负责人");
         }
         Long oldAssignee = t.getAssigneeId();
+        LocalDateTime now = LocalDateTime.now();
+        // 条件更新：只有仍处于 DRAFT 的待办才能被派发，避免并发重复派发
+        int updated = todoMapper.update(null, Wrappers.<TodoItem>lambdaUpdate()
+                .eq(TodoItem::getId, t.getId())
+                .eq(TodoItem::getDispatchStatus, "DRAFT")
+                .set(TodoItem::getAssigneeId, form.getAssigneeId())
+                .set(form.getDueTime() != null, TodoItem::getDueTime, form.getDueTime())
+                .set(TodoItem::getStatus, "PENDING")
+                .set(TodoItem::getNeedReview, 0)
+                .set(TodoItem::getDispatchStatus, "DISPATCHED")
+                .set(TodoItem::getDispatchedAt, now)
+                .set(TodoItem::getDispatcherId, operatorId));
+        if (updated == 0) {
+            throw new BizException(409, "该待办已派发，请刷新后重试");
+        }
         t.setAssigneeId(form.getAssigneeId());
         if (form.getDueTime() != null) {
             t.setDueTime(form.getDueTime());
@@ -332,9 +347,8 @@ public class TodoService {
         t.setStatus("PENDING");
         t.setNeedReview(0);   // 人工派发即视为已确认
         t.setDispatchStatus("DISPATCHED");
-        t.setDispatchedAt(LocalDateTime.now());
+        t.setDispatchedAt(now);
         t.setDispatcherId(operatorId);
-        todoMapper.updateById(t);
 
         notifyService.send(t.getAssigneeId(), "TODO_ASSIGNED",
                 "新待办：" + t.getContent(),

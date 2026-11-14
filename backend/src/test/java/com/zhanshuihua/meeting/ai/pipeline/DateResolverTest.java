@@ -78,4 +78,16 @@ class DateResolverTest {
         assertNull(resolver.resolve("  ", BASE));
         assertNull(resolver.resolve("尽快", BASE));
     }
+
+    @Test
+    @DisplayName("超大天数不溢出")
+    void resolveLargeDaysAfter() {
+        assertEquals(LocalDateTime.of(2027, 2, 21, 18, 0), resolver.resolve("99天后", BASE));
+    }
+
+    @Test
+    @DisplayName("中文二十天按 20 天计算")
+    void resolveChineseTwentyDays() {
+        assertEquals(LocalDateTime.of(2026, 12, 4, 18, 0), resolver.resolve("二十天后", BASE));
+    }
 }

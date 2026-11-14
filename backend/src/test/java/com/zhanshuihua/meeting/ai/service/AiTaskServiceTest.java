@@ -2,15 +2,20 @@ package com.zhanshuihua.meeting.ai.service;
 
 import com.zhanshuihua.meeting.ai.entity.AiTask;
 import com.zhanshuihua.meeting.ai.mapper.AiTaskMapper;
+import com.zhanshuihua.meeting.common.BizException;
 import com.zhanshuihua.meeting.file.mapper.MeetingFileMapper;
+import com.zhanshuihua.meeting.meeting.entity.Meeting;
 import com.zhanshuihua.meeting.meeting.service.MeetingService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -19,12 +24,14 @@ import static org.mockito.Mockito.when;
 class AiTaskServiceTest {
 
     private AiTaskMapper taskMapper;
+    private MeetingService meetingService;
     private AiTaskService service;
 
     @BeforeEach
     void setUp() {
         taskMapper = mock(AiTaskMapper.class);
-        service = new AiTaskService(taskMapper, mock(MeetingService.class), mock(AiTaskRunner.class),
+        meetingService = mock(MeetingService.class);
+        service = new AiTaskService(taskMapper, meetingService, mock(AiTaskRunner.class),
                 mock(MeetingFileMapper.class));
     }
 
@@ -52,5 +59,46 @@ class AiTaskServiceTest {
         assertNotNull(vo);
         assertEquals("abc123", vo.getTaskNo());
         assertEquals(1L, vo.getMeetingId());
+    }
+
+    @Test
+    @DisplayName("没有录音和文字稿时拒绝创建任务")
+    void createWithoutInputRejected() {
+        Meeting m = new Meeting();
+        m.setId(1L);
+        when(meetingService.getMeeting(1L)).thenReturn(m);
+
+        BizException ex = assertThrows(BizException.class, () -> service.create(1L));
+
+        assertEquals(400, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("已有运行中任务时拒绝重复创建")
+    void createWithRunningTaskRejected() {
+        Meeting m = new Meeting();
+        m.setId(1L);
+        m.setTranscript("已有文字稿");
+        when(meetingService.getMeeting(1L)).thenReturn(m);
+        AiTask running = new AiTask();
+        running.setStatus("QUEUED");
+        when(taskMapper.selectList(any())).thenReturn(List.of(running));
+
+        BizException ex = assertThrows(BizException.class, () -> service.create(1L));
+
+        assertEquals(409, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("非失败任务不能重试")
+    void retryNonFailedRejected() {
+        AiTask t = new AiTask();
+        t.setTaskNo("t1");
+        t.setStatus("SUCCESS");
+        when(taskMapper.selectOne(any())).thenReturn(t);
+
+        BizException ex = assertThrows(BizException.class, () -> service.retry("t1"));
+
+        assertEquals(400, ex.getCode());
     }
 }

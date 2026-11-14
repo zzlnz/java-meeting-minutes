@@ -69,4 +69,13 @@ class AssigneeResolverTest {
 
         assertEquals(1L, r.userId());
     }
+
+    @Test
+    @DisplayName("空白名单不臆造负责人")
+    void resolveWithEmptyWhitelist() {
+        var r = resolver.resolve("张三", "张三负责", List.of(), "张三负责");
+
+        assertNull(r.userId());
+        assertTrue(r.needReview());
+    }
 }

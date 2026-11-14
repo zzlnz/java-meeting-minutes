@@ -128,6 +128,20 @@ class MinutesServiceTest {
         verify(meetingService).markPublished(1L);
     }
 
+    @Test
+    @DisplayName("摘要恰好 2000 字可以通过")
+    void summaryAtLimitAccepted() {
+        MeetingMinutes m = minutes("DRAFT", "原摘要");
+        when(minutesMapper.selectById(1L)).thenReturn(m);
+        when(meetingService.getMeeting(1L)).thenReturn(meeting(1L, 10L));
+        when(userMapper.selectById(10L)).thenReturn(user(10L, "EMPLOYEE"));
+
+        service.update(1L, form("字".repeat(2000)), 10L);
+
+        assertEquals(2000, m.getSummary().length());
+        verify(minutesMapper).updateById(m);
+    }
+
     private MinutesForm form(String summary) {
         MinutesForm f = new MinutesForm();
         f.setSummary(summary);

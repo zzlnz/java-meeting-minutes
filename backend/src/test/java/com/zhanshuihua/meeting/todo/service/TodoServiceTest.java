@@ -1,5 +1,7 @@
 package com.zhanshuihua.meeting.todo.service;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.zhanshuihua.meeting.common.AuditService;
 import com.zhanshuihua.meeting.common.BizException;
 import com.zhanshuihua.meeting.meeting.mapper.MeetingMapper;
@@ -9,6 +11,8 @@ import com.zhanshuihua.meeting.org.mapper.SysUserMapper;
 import com.zhanshuihua.meeting.todo.dto.TodoDispatchForm;
 import com.zhanshuihua.meeting.todo.entity.TodoItem;
 import com.zhanshuihua.meeting.todo.mapper.TodoItemMapper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -17,8 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -30,6 +36,12 @@ class TodoServiceTest {
     private SysUserMapper userMapper;
     private NotifyService notifyService;
     private TodoService service;
+
+    @BeforeAll
+    static void initTableInfo() {
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""), TodoItem.class);
+    }
 
     @BeforeEach
     void setUp() {
@@ -149,14 +161,64 @@ class TodoServiceTest {
         TodoItem t = todo("PENDING", "DRAFT", null, 1L);
         when(todoMapper.selectById(1L)).thenReturn(t);
         when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
+        when(todoMapper.update(isNull(), any())).thenReturn(1);
 
         service.dispatch(1L, dispatchForm(2L), 1L);
 
         assertEquals("DISPATCHED", t.getDispatchStatus());
         assertEquals(2L, t.getAssigneeId());
-        verify(todoMapper).updateById(t);
+        verify(todoMapper).update(isNull(), any());
         verify(notifyService).send(eq(2L), eq("TODO_ASSIGNED"), anyString(), anyString(),
                 eq("TODO"), eq(1L));
+    }
+
+    @Test
+    @DisplayName("并发派发时条件更新失败返回 409")
+    void dispatchCasConflictRejected() {
+        TodoItem t = todo("PENDING", "DRAFT", null, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(t);
+        when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
+        when(todoMapper.update(isNull(), any())).thenReturn(0);
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.dispatch(1L, dispatchForm(2L), 1L));
+
+        assertEquals(409, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("批量派发空列表被拒绝")
+    void batchDispatchEmptyRejected() {
+        BizException ex = assertThrows(BizException.class,
+                () -> service.batchDispatch(java.util.List.of(), 1L));
+
+        assertEquals(400, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("派发缺少负责人被拒绝")
+    void dispatchWithoutAssigneeRejected() {
+        TodoItem t = todo("PENDING", "DRAFT", null, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(t);
+        when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.dispatch(1L, dispatchForm(null), 1L));
+
+        assertEquals(400, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("已取消待办不能再取消")
+    void cancelCancelledRejected() {
+        TodoItem t = todo("CANCELLED", "DISPATCHED", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(t);
+        when(userMapper.selectById(2L)).thenReturn(user(2L, "EMPLOYEE"));
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.changeStatus(1L, "CANCELLED", 2L));
+
+        assertEquals(400, ex.getCode());
     }
 
     private TodoDispatchForm dispatchForm(Long assigneeId) {
