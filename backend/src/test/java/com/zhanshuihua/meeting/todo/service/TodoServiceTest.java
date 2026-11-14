@@ -6,6 +6,7 @@ import com.zhanshuihua.meeting.meeting.mapper.MeetingMapper;
 import com.zhanshuihua.meeting.notify.service.NotifyService;
 import com.zhanshuihua.meeting.org.entity.SysUser;
 import com.zhanshuihua.meeting.org.mapper.SysUserMapper;
+import com.zhanshuihua.meeting.todo.dto.TodoDispatchForm;
 import com.zhanshuihua.meeting.todo.entity.TodoItem;
 import com.zhanshuihua.meeting.todo.mapper.TodoItemMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -25,14 +28,16 @@ class TodoServiceTest {
 
     private TodoItemMapper todoMapper;
     private SysUserMapper userMapper;
+    private NotifyService notifyService;
     private TodoService service;
 
     @BeforeEach
     void setUp() {
         todoMapper = mock(TodoItemMapper.class);
         userMapper = mock(SysUserMapper.class);
+        notifyService = mock(NotifyService.class);
         service = new TodoService(todoMapper, mock(MeetingMapper.class), userMapper,
-                mock(NotifyService.class), mock(AuditService.class));
+                notifyService, mock(AuditService.class));
     }
 
     @Test
@@ -110,6 +115,54 @@ class TodoServiceTest {
         service.changeStatus(1L, "CANCELLED", 1L);
 
         assertEquals("CANCELLED", t.getStatus());
+    }
+
+    @Test
+    @DisplayName("已派发的待办不能重复派发")
+    void dispatchedTodoCannotDispatchAgain() {
+        TodoItem t = todo("PENDING", "DISPATCHED", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(t);
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.dispatch(1L, dispatchForm(2L), 1L));
+
+        assertEquals(409, ex.getCode());
+        assertTrue(ex.getMessage().contains("已派发"));
+    }
+
+    @Test
+    @DisplayName("非创建人不能确认派发")
+    void nonCreatorCannotDispatch() {
+        TodoItem t = todo("PENDING", "DRAFT", null, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(t);
+        when(userMapper.selectById(2L)).thenReturn(user(2L, "EMPLOYEE"));
+
+        BizException ex = assertThrows(BizException.class,
+                () -> service.dispatch(1L, dispatchForm(2L), 2L));
+
+        assertEquals(403, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("创建人确认后草稿变为已派发")
+    void creatorDispatchMarksDispatched() {
+        TodoItem t = todo("PENDING", "DRAFT", null, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(t);
+        when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
+
+        service.dispatch(1L, dispatchForm(2L), 1L);
+
+        assertEquals("DISPATCHED", t.getDispatchStatus());
+        assertEquals(2L, t.getAssigneeId());
+        verify(todoMapper).updateById(t);
+        verify(notifyService).send(eq(2L), eq("TODO_ASSIGNED"), anyString(), anyString(),
+                eq("TODO"), eq(1L));
+    }
+
+    private TodoDispatchForm dispatchForm(Long assigneeId) {
+        TodoDispatchForm form = new TodoDispatchForm();
+        form.setAssigneeId(assigneeId);
+        return form;
     }
 
     private TodoItem todo(String status, String dispatchStatus, Long assigneeId, Long creatorId) {

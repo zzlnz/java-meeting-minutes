@@ -17,7 +17,7 @@
 | ASR | `mlx-community/whisper-large-v3-turbo`（`ai.asr.provider=whisper`） |
 | LLM | Ollama `qwen3.5:9b`（`http://127.0.0.1:11434`） |
 | 测试数据 | 演示录音 `会议录音.mp3`（70.7 秒，单人朗读）；当前数据库另有工作数据 |
-| 自动化测试 | 4 个测试类、27 个用例；`mvn test` 全通过（2026-11-14） |
+| 自动化测试 | 5 个测试类、36 个用例；`mvn test` 全通过（2026-11-14） |
 
 ## 2. 测试工具与命令
 
@@ -37,7 +37,7 @@ cd "/Users/zhanshuihua/Desktop/javaee期末大作业/backend"
 mvn -B test
 ```
 
-当前 4 个测试类：`DateResolverTest`、`AssigneeResolverTest`、`MeetingServiceTest`、`TodoServiceTest`。
+当前 5 个测试类：`DateResolverTest`、`AssigneeResolverTest`、`MeetingServiceTest`、`TodoServiceTest`、`MinutesServiceTest`。
 本机 PATH 无 `mvn` 时可用 IDEA 内置：`/Applications/IntelliJ IDEA.app/Contents/plugins/maven/lib/maven3/bin/mvn`。
 
 ### 2.2 前端语法
@@ -93,7 +93,7 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | AI 流水线 | 历史 + 数据 | 4 条 `ai_task SUCCESS` |
 | 待办派发/执行 | 手工 | 草稿、派发、接单、开始、完成、改派 |
 | 通知/审计 | 手工 + 数据 | 站内信、`operation_log` |
-| 自动化回归 | 4 类 / 27 用例 | 日期解析、人名对齐、会议状态机、待办状态机 |
+| 自动化回归 | 5 类 / 36 用例 | 日期解析、人名对齐、会议/待办/纪要核心规则 |
 | 权限负向 | 手工 + 单测 | 会议编辑/删除/状态、待办更新/删除、数据范围（T-28–T-30） |
 | 性能/并发 | 未覆盖 | 无压测；AI 线程池未做并发验证 |
 
@@ -133,7 +133,7 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | T-23 | 站内信 | 派发/发布后查看消息中心 | 未读、可标记已读、全部已读 | 历史 UI 点测；DB 有 39 条 | 通过（历史） | `notify_message` |
 | T-24 | 审计 | 派发/发布/状态变更后查 `operation_log` | 有对应 module/action | 当前 DB 34 条 | 通过（当前数据） | `operation_log` |
 | T-25 | AI 关闭/模型失败降级 | 停 Ollama 或 `ai.enabled=false` | 任务 FAILED，业务仍可用 | 历史设计验证；最近未复跑 | 未验证 | `LlmClient` 异常路径 |
-| T-26 | 自动化测试 | `cd backend && mvn test` | 测试类全部通过 | 2026-11-14 19:31 实测：4 个测试类、27 个用例，`Tests run: 27, Failures: 0, Errors: 0, Skipped: 0`；`BUILD SUCCESS` | 通过（当前） | `backend/src/test/java/**` |
+| T-26 | 自动化测试 | `cd backend && mvn test` | 测试类全部通过 | 2026-11-14 19:35 实测：5 个测试类、36 个用例，`Tests run: 36, Failures: 0, Errors: 0, Skipped: 0`；`BUILD SUCCESS` | 通过（当前） | `backend/src/test/java/**` |
 | T-27 | Git 追溯 | `git log --oneline` | 有提交历史 | 2026-11-14 已初始化 `main`，基线提交 `0a356b0`；历史起点晚于项目早期改动 | 通过（当前） | `git status` / `git log` |
 | T-28 | 会议权限负向（删除/状态） | `DELETE` / `status` 不带或带错误 `operatorId` | 缺少操作人 400；非组织者 403 | 2026-11-14 19:25 实测：无 `operatorId` → `code=400 缺少操作人`；EMPLOYEE 4 操作 organizer=1 的会议 10 → `code=403`；组织者 4 对临时会议 14 开始/取消成功，非组织者 6 改状态/删除 → 403，组织者删除成功、随后查询 404 | 通过（当前运行） | `MeetingController`、`MeetingService` |
 | T-29 | 待办更新/删除权限 | `PUT/DELETE /api/todo/{id}` 不带或带错误 `operatorId` | 缺少操作人 401；非本人 403 | 2026-11-14 19:25 实测：待办 27（creator=1）无 `operatorId` → `code=401 操作人不存在`；EMPLOYEE 4 → `code=403`；临时待办 28 由创建人 4 更新/删除成功，删除后查询 404 | 通过（当前运行） | `TodoController`、`TodoService` |
@@ -219,7 +219,7 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 - **已验证**：数据库结构、构建产物、会议 11 自动结束时间、AI 任务成功落库、AI 待办草稿状态、当前数据的一致性；2026-11-14 17:12 健康检查、四页页面和新建会议弹窗回归。
 - **历史手工验证但未回归**：会议权限/地点、手动纪要、摘要 AI、待办派发/改派/批量、站内信。
 - **未验证**：AI 模型不可用降级、并发、性能、真实多人会议准确率。
-- **未实现/未测**：Controller/Mapper/数据库层自动化测试（当前只覆盖 4 个核心类）、Git 追溯、部门级数据范围（当前只按本人相关收窄）、上传接口权限。
+- **未实现/未测**：Controller/Mapper/数据库层自动化测试（当前只覆盖 5 个核心类）、AI 流水线、Git 追溯、部门级数据范围（当前只按本人相关收窄）、上传接口权限。
 - **当前阻塞**：无；8080 已启动。服务为本地进程，终端/机器重启后需要重新启动。
 
 > 任何后续 Agent 修改代码后，至少补做第 7.1 节；涉及对应模块时补做 7.2–7.4。测试结果更新到本文件，不要只写在聊天记录里。

@@ -240,6 +240,8 @@
 
 ## 8. 最近完成的工作（按时间倒序）
 
+**2026-11-14 19:35 补纪要/派发测试**：新增 `MinutesServiceTest` 6 个用例（已发布只读、摘要 2000 字上限、空摘要禁发布、重复发布、非创建人 403、组织者发布成功）；`TodoServiceTest` 增加 3 个派发用例（重复派发 409、非创建人 403、创建人派发成功并通知）；全量 `mvn test` 36/36 通过，未改业务代码。
+
 **2026-11-14 19:31 最小单元测试**：新增 `backend/src/test/java` 下 4 个测试类、27 个用例：`DateResolverTest`（相对/绝对日期、跨月跨年、空输入）、`AssigneeResolverTest`（白名单命中、复核、臆造、上下文兜底、后缀清洗）、`MeetingServiceTest`（状态流转、结束时间、权限、非法流转）、`TodoServiceTest`（接单/完成/取消、越权、非法流转、草稿限制）；`mvn test` 27/27 通过，未改业务代码。
 
 **2026-11-14 19:25 权限校验补齐**：会议删除/状态变更补 `operatorId`（ADMIN/组织者）；待办 `PUT/DELETE` 补 `operatorId`（ADMIN/创建人/派发人）；`/api/todo/page` 新增 `viewerId`，普通员工只看本人相关（负责人/创建人/派发人）；前端会议状态按钮与待办列表同步传参，`app.html` 版本号更新；`mvn package` 成功，T-28/29/30 实测通过；未改表结构、未 push。
@@ -263,11 +265,11 @@
 3. 打开 `/app.html`，确认静态资源不是旧缓存；会议/待办/组织/消息四页和新建会议弹窗已点测；
 4. 不要删除当前会议 4/5/10/11/12，除非用户明确要求清理演示数据。
 
-### P1：补齐质量与版本底线（部分完成 2026-11-14 19:31）
+### P1：补齐质量与版本底线（部分完成 2026-11-14 19:35）
 
-1. 已完成：`DateResolver`、`AssigneeResolver`、`MeetingService`、`TodoService` 共 4 个测试类、27 个用例；
-2. 已覆盖：会议状态机与结束时间、待办接单/完成/取消与越权、会议非法流转、日期跨月跨年、人名对齐；
-3. 未覆盖：`MinutesService` 发布只读、`TodoService.dispatch` 幂等、Controller/Mapper 层；
+1. 已完成：`DateResolver`、`AssigneeResolver`、`MeetingService`、`TodoService`、`MinutesService` 共 5 个测试类、36 个用例；
+2. 已覆盖：会议状态机与结束时间、待办接单/完成/取消/派发与越权、纪要发布只读与摘要上限、日期跨月跨年、人名对齐；
+3. 未覆盖：Controller/Mapper/数据库层、AI 流水线；
 4. 已完成：Git 初始化与提交规范。
 
 ### P2：权限与数据范围（部分完成 2026-11-14 19:25）
