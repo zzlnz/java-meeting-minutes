@@ -2,15 +2,17 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0c1424">
   <title>演示模式 · 会议智记</title>
-  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/app.css?v=20261115a">
 </head>
 <body class="login-body">
-  <div class="login-card" style="width:360px;text-align:center">
-    <div class="brand-mark" style="margin:0 auto 16px">M</div>
-    <h1 style="font-size:22px">正在进入演示模式</h1>
-    <p class="muted" style="margin-top:8px" id="who">使用管理员 chen 登录，请稍候…</p>
-    <div class="error" id="err"></div>
+  <div class="login-card demo-login-card">
+    <div class="brand-mark demo-login-mark">M</div>
+    <h1 class="demo-login-title">正在进入演示模式</h1>
+    <p class="muted demo-login-sub" id="who">使用管理员 chen 登录，请稍候…</p>
+    <div class="error" id="err" role="alert" aria-live="polite"></div>
   </div>
   <script>
     (async function () {

@@ -540,7 +540,7 @@
         <div class="chips">${chips}</div>
         <input id="fileSearch" class="search-input" placeholder="搜索文件名，回车确认" value="${esc(state.fileFilter.keyword)}">
       </div>
-      ${rows ? `<div class="table-card" style="padding:0"><table>
+      ${rows ? `<div class="table-card"><table>
         <thead><tr><th><input type="checkbox" id="fileSelectAll" title="全选"></th><th>文件</th><th>大小</th><th>解析状态</th><th>操作</th></tr></thead>
         <tbody>${rows}</tbody></table></div>`
         : '<div class="empty">还没有文件。上传录音或 txt 文字稿后，可勾选多个文件点「批量生成纪要」。</div>'}
@@ -1110,7 +1110,7 @@
           <h3>已派发待办</h3>
           <div><span class="muted">共 ${dispatched.length} 条</span> <button class="btn sm ghost" data-act="go-todos">去待办中心</button></div>
         </div>
-        <div class="table-card" style="padding:0">
+        <div class="table-card">
           <table><thead><tr><th>内容</th><th>负责人</th><th>截止</th><th>优先级</th><th>来源</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>${rows}</tbody></table>
         </div>
