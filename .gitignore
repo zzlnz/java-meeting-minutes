@@ -32,3 +32,6 @@ meeting.txt
 
 # Unknown local scratch / generated directory
 {{pkgetc}}/
+
+# Local agent workspace (not part of the project)
+.trae/
