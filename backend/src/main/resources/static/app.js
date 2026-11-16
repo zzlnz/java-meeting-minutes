@@ -66,6 +66,8 @@
     todoMeeting: null,
     todoKeyHandler: null,
     suppressNoteClick: false,
+    minutesDirty: false,
+    modalGuard: null,
     meetingFilter: { status: '', keyword: '' },
     meetingFiles: [],
     fileFilter: { category: '', keyword: '' },
@@ -120,8 +122,8 @@
     return `<div class="doc-meta">${items.map(([k, v]) => `<span><b>${esc(k)}</b>${v}</span>`).join('')}</div>`;
   }
 
-  function docSection(no, title, body) {
-    return `<section class="doc-section">
+  function docSection(no, title, body, id = '') {
+    return `<section class="doc-section"${id ? ` id="${id}"` : ''}>
       <h3 class="doc-section-title"><em>${no}</em>${esc(title)}<span class="doc-rule"></span></h3>
       <div class="doc-section-body">${body}</div>
     </section>`;
@@ -288,7 +290,11 @@
       </div>`;
     root.classList.add('show');
     const cancelBtn = $('#mCancel');
-    if (cancelBtn) cancelBtn.onclick = closeModal;
+    const tryClose = () => {
+      if (state.modalGuard && state.modalGuard() === false) return;
+      closeModal();
+    };
+    if (cancelBtn) cancelBtn.onclick = tryClose;
     $('#mOk').onclick = async () => {
       const btn = $('#mOk');
       btn.disabled = true;
@@ -305,11 +311,12 @@
       }
     };
     root.querySelector('.mask').addEventListener('click', (e) => {
-      if (e.target.classList.contains('mask')) closeModal();
+      if (e.target.classList.contains('mask')) tryClose();
     });
   }
 
   function closeModal() {
+    state.modalGuard = null;
     cleanupModalRoot();
     const root = $('#modalRoot');
     root.classList.remove('show');
@@ -583,7 +590,7 @@
 
   /* ================= 会议详情 ================= */
 
-  async function openMeeting(id) {
+  async function openMeeting(id, focus) {
     try {
       const m = await api('/api/meeting/' + id);
       const minutes = await api('/api/minutes/meeting/' + id + '/latest').catch(() => null);
@@ -602,8 +609,33 @@
       renderDetail(m, minutes, todos, state.minutesVersions, files);
       if (m.hasTranscript) loadTranscript(m.id);
       restoreAiProgress(m.id);
+      if (focus) setTimeout(() => focusMeetingSection(focus), 120);
     } catch (e) {
       toast(e.message, 'err');
+    }
+  }
+
+  /** 搜索深链：滚动到对应章节并高亮具体记录 */
+  function focusMeetingSection(focus) {
+    const map = {
+      meeting: 'sec-info', minutes: 'sec-minutes',
+      todo: 'sec-todos', todos: 'sec-todos',
+      file: 'sec-files', files: 'sec-files'
+    };
+    const section = document.getElementById(map[focus.type] || 'sec-info');
+    if (!section) return;
+    section.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    section.classList.add('focus-flash');
+    setTimeout(() => section.classList.remove('focus-flash'), 1600);
+    if (focus.id && (focus.type === 'todo' || focus.type === 'file')) {
+      const selector = focus.type === 'todo'
+        ? `[data-todo-id="${focus.id}"]`
+        : `[data-file-row="${focus.id}"]`;
+      const row = document.querySelector(selector);
+      if (row) {
+        row.classList.add('focus-flash');
+        row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
     }
   }
 
@@ -620,6 +652,8 @@
   const FILE_RUNNING = new Set(['QUEUED', 'PARSING', 'TRANSCRIBING', 'EXTRACTING']);
 
   function renderFilesCard(meeting, files) {
+    const canParse = ['FINISHED', 'MINUTES_PENDING'].includes(meeting.status);
+    const parseHint = canParse ? '' : '结束会议后才能整理纪要';
     const rows = (files || []).map((f) => {
       const st = FILE_STATUS[f.parseStatus] || [f.parseStatus || '—', 'gray'];
       const tags = (f.tags || []).map((t) => `<span class="file-tag">${esc(t)}</span>`).join('');
@@ -636,7 +670,8 @@
         <td><span class="pill ${st[1]}" data-file-status="${f.id}">${st[0]}</span></td>
         <td class="file-actions">
           <button class="btn sm ghost" data-act="preview-file" data-id="${f.id}">预览</button>
-          <button class="btn sm ${running ? '' : 'primary'}" data-act="parse-file" data-id="${f.id}" ${running ? 'disabled' : ''}>
+          <button class="btn sm ${running ? '' : 'primary'}" data-act="parse-file" data-id="${f.id}"
+            ${running || !canParse ? 'disabled' : ''} title="${esc(parseHint)}">
             ${f.parseStatus === 'SUCCESS' ? '重新整理' : '整理'}
           </button>
           <button class="btn sm ghost" data-act="edit-file-tags" data-id="${f.id}">标签</button>
@@ -653,7 +688,8 @@
       <div class="card-head">
         <h3>会议文件 <span class="muted">${(files || []).length} 个</span></h3>
         <div class="head-actions">
-          <button class="btn sm primary" data-act="batch-parse-files">批量整理纪要</button>
+          <button class="btn sm primary" data-act="batch-parse-files" ${canParse ? '' : 'disabled'}
+            title="${esc(parseHint)}">批量整理纪要</button>
           <button class="btn sm" data-act="upload-files">+ 上传文件</button>
           <button class="btn sm ghost" data-act="batch-delete-files">删除选中</button>
         </div>
@@ -1145,17 +1181,17 @@
                 <div class="row"><b id="aiStageText">排队中</b><span id="aiPercent">0%</span></div>
                 <div class="bar"><i id="aiBar"></i></div>
                 <div class="ai-stage" id="aiHint">正在准备…</div>
-              </div>`)}
-            ${docSection('贰', '会议文件', renderFilesCard(m, files))}
-            ${docSection('叁', '会议纪要', minutesHtml)}
-            ${docSection('肆', '待办', todoHtml)}
+              </div>`, 'sec-info')}
+            ${docSection('贰', '会议文件', renderFilesCard(m, files), 'sec-files')}
+            ${docSection('叁', '会议纪要', minutesHtml, 'sec-minutes')}
+            ${docSection('肆', '待办', todoHtml, 'sec-todos')}
             ${docSection('附录', '转写全文', `
               <details class="transcript-card">
                 <summary class="card-head"><h3>转写全文</h3><span class="muted">${m.hasTranscript ? '来源：' + (m.audioName ? 'ASR' : '手工录入') : '点击展开'}</span></summary>
                 ${m.hasTranscript
                   ? '<pre class="transcript" id="transcriptBox">加载中…</pre>'
                   : '<div class="empty">还没有转写文本。上传录音后自动整理，或直接上传 txt 文字稿。</div>'}
-              </details>`)}
+              </details>`, 'sec-transcript')}
           </div>
           <aside class="doc-margin">
             <h4>下一步</h4>
@@ -1253,7 +1289,7 @@
       more.push(`<button class="btn sm ghost" data-act="edit-minutes" data-id="${minutes.id}">编辑纪要</button>`);
     }
     if (!minutes && canCreateMinutes(m)
-        && ['DRAFT', 'ONGOING', 'FINISHED', 'MINUTES_PENDING', 'PUBLISHED'].includes(m.status)) {
+        && ['FINISHED', 'MINUTES_PENDING', 'PUBLISHED'].includes(m.status)) {
       more.push(`<button class="btn sm ghost" data-act="manual-minutes" data-id="${m.id}">手动写纪要</button>`);
     }
     if (['FINISHED', 'MINUTES_PENDING'].includes(m.status) && (!main || main.act !== 'gen-ai')) {
@@ -1384,7 +1420,7 @@
         </div>
         <div class="confirm-list">
           ${drafts.map((t) => `
-            <div class="confirm-item">
+            <div class="confirm-item" data-todo-id="${t.id}">
               <div class="ci-body">
                 <div class="content">${esc(t.content)}</div>
                 ${t.sourceQuote ? `<div class="sub">依据：${esc(t.sourceQuote.slice(0, 80))}</div>` : ''}
@@ -1407,7 +1443,7 @@
       </div>` : '';
 
     const rows = dispatched.map((t) => `
-      <tr>
+      <tr data-todo-id="${t.id}">
         <td>
           <div class="content">${esc(t.content)}</div>
           ${t.sourceQuote ? `<div class="sub">依据：${esc(t.sourceQuote.slice(0, 60))}</div>` : ''}
@@ -2146,6 +2182,18 @@
 
     const modalEl = $('#modalRoot .modal');
     if (modalEl) modalEl.classList.add('modal-wide');
+
+    // 关闭前拦截：有未保存修改时二次确认，避免误关丢稿
+    state.minutesDirty = false;
+    state.modalGuard = () => {
+      if (!state.minutesDirty) return true;
+      return window.confirm('纪要尚未保存，确认放弃本次修改？');
+    };
+    const editorRoot = $('#modalRoot .minutes-editor');
+    if (editorRoot) {
+      editorRoot.addEventListener('input', () => { state.minutesDirty = true; });
+      editorRoot.addEventListener('change', () => { state.minutesDirty = true; });
+    }
     const summaryEl = $('#mSummary');
     const countEl = $('#mSummaryCount');
     if (summaryEl && countEl) {
@@ -2235,6 +2283,7 @@
           if (topics.length) parts.push(topics.length + ' 条议题');
           if (decisions.length) parts.push(decisions.length + ' 条决策');
           if (todos.length) parts.push(todos.length + ' 条待办');
+          state.minutesDirty = true;
           toast('已识别 ' + parts.join('、') + '，请核对后保存');
         } catch (e) {
           toast(e.message, 'err');
@@ -2288,6 +2337,7 @@
     } else {
       await api('/api/minutes?userId=' + user.id, { method: 'POST', body: body });
     }
+    state.minutesDirty = false;
     closeModal();
     toast(publishNow ? '纪要已发布，参会人已收到通知' : '纪要草稿已保存，确认后再发布');
     await openMeeting(m.id);
@@ -2571,7 +2621,6 @@
 
     const summary = await api('/api/todo/summary?userId=' + user.id);
     state.todoSummary = summary;
-    const draftCount = summary.draftMine || 0;
     if (!state.todoTab) state.todoTab = 'mine';
     if (state.todoTab === 'all' && !isManagerUser()) state.todoTab = 'mine';
 
@@ -2582,6 +2631,9 @@
       url += '&assigneeId=' + user.id + '&dispatchStatus=DISPATCHED';
     }
     const data = await api(url);
+    const createdPage = await api('/api/todo/page?page=1&size=1&creatorId=' + user.id + '&viewerId=' + user.id)
+      .catch(() => ({ total: 0 }));
+    const createdTotal = Number(createdPage.total || 0);
     const records = state.todoTab === 'mine'
       ? (data.records || []).filter((t) => !['DONE', 'CANCELLED'].includes(t.status))
       : (data.records || []);
@@ -2591,7 +2643,7 @@
         key: 'mine', label: '待我处理',
         count: (summary.pending || 0) + (summary.doing || 0) + (summary.overdue || 0)
       },
-      { key: 'draft', label: '我发起的', count: draftCount },
+      { key: 'draft', label: '我发起的', count: createdTotal },
       { key: 'all', label: '全部', count: summary.total || 0, managerOnly: true }
     ];
     const tabsHtml = tabs
@@ -3295,7 +3347,8 @@
         const list = data[key] || [];
         if (!list.length) return '';
         return `<div class="sp-group"><div class="sp-group-title">${label}</div>${list.map((item) => `
-          <button type="button" class="sp-item" data-meeting="${item.meetingId || ''}">
+          <button type="button" class="sp-item" data-meeting="${item.meetingId || ''}"
+            data-type="${item.type}" data-id="${item.id}">
             <span class="sp-title">${esc(item.title || item.meetingTitle || '')}</span>
             <span class="sp-snippet">${esc(item.snippet || '')}</span>
           </button>`).join('')}</div>`;
@@ -3305,7 +3358,7 @@
         btn.onclick = () => {
           close();
           const id = Number(btn.dataset.meeting);
-          if (id) openMeeting(id);
+          if (id) openMeeting(id, { type: btn.dataset.type, id: Number(btn.dataset.id) });
           else toast('该结果未关联会议');
         };
       });
@@ -3345,6 +3398,17 @@
     $('#view').addEventListener('click', onViewClick);
     bindTaskDock();
     bindGlobalSearch();
+    window.addEventListener('hashchange', async () => {
+      const raw = location.hash.replace('#', '');
+      if (!raw) return;
+      if (raw.startsWith('meeting/')) {
+        const id = Number(raw.split('/')[1].split('?')[0]);
+        if (!state.meeting || Number(state.meeting.id) !== id) await openMeeting(id);
+      } else {
+        if (state.view === raw) return;
+        await setView(raw);
+      }
+    });
     window.addEventListener('beforeunload', () => {
       if (state.recording) {
         state.recording.stream.getTracks().forEach((t) => t.stop());
