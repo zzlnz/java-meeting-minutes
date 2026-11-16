@@ -38,7 +38,7 @@ public final class PromptTemplates {
     }
 
     public static String extractUser(String title, LocalDateTime meetingTime, List<String> names,
-                                     int index, int total, String chunk) {
+                                     int index, int total, String chunk, String templateType) {
         String time = meetingTime == null ? "未知"
                 : meetingTime.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
         return """
@@ -46,13 +46,27 @@ public final class PromptTemplates {
                 会议时间：%s
                 参会人白名单：%s
                 当前文本块：第 %d/%d 块
+                模板要求：%s
 
                 会议文本：
                 ---
                 %s
                 ---
                 请输出 JSON。
-                """.formatted(title, time, String.join("、", names), index, total, chunk);
+                """.formatted(title, time, String.join("、", names), index, total,
+                templateInstruction(templateType), chunk);
+    }
+
+    /** 模板只约束输出重点，不改变 JSON 结构。 */
+    public static String templateInstruction(String templateType) {
+        String type = templateType == null ? "GENERAL" : templateType.trim().toUpperCase();
+        return switch (type) {
+            case "REVIEW" -> "按评审会输出：突出评审对象、结论、风险与待确认项；决策必须可执行，待办要写清负责人。";
+            case "WEEKLY" -> "按周会输出：突出本周进展、阻塞与下周计划，避免流水账。";
+            case "ONE_ON_ONE" -> "按 1:1 输出：突出个人进展、反馈、承诺与跟进事项，语气克制。";
+            case "RETRO" -> "按复盘会输出：突出做得好的、问题根因与改进动作，避免只罗列现象。";
+            default -> "按通用会议输出：摘要、议题、决策、待办四类信息完整即可。";
+        };
     }
 
     public static String mergeSystem() {

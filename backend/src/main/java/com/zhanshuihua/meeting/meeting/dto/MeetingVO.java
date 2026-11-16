@@ -24,6 +24,7 @@ public class MeetingVO {
 
     private String location;
     private String status;
+    private String templateType;
     private String audioName;
     private Long audioSize;
     private Boolean hasAudio;

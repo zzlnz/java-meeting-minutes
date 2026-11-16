@@ -37,6 +37,14 @@
 
   const ROLE = { ADMIN: '管理员', MANAGER: '部门经理', EMPLOYEE: '员工' };
 
+  const MEETING_TEMPLATES = {
+    GENERAL: ['通用会议', '常规纪要结构'],
+    REVIEW: ['评审会', '突出结论、风险与待确认项'],
+    WEEKLY: ['周会', '突出进展、阻塞与下周计划'],
+    ONE_ON_ONE: ['1:1', '突出反馈、承诺与跟进'],
+    RETRO: ['复盘会', '突出根因与改进动作']
+  };
+
   const state = {
     view: 'meetings',
     users: [],
@@ -57,6 +65,7 @@
     todoKeyword: '',
     todoMeeting: null,
     todoKeyHandler: null,
+    suppressNoteClick: false,
     meetingFilter: { status: '', keyword: '' },
     meetingFiles: [],
     fileFilter: { category: '', keyword: '' },
@@ -794,7 +803,7 @@
           ${isAudio ? `<audio id="previewAudio" class="preview-audio" controls preload="metadata"
             src="/api/file/${f.id}/preview"></audio>` : ''}
           <div class="preview-text-head">${isAudio ? '对应文字稿' : '文件内容'}</div>
-          <pre class="preview-text" id="previewText">加载中…</pre>
+          <div class="preview-text" id="previewText">加载中…</div>
           <div class="preview-foot">
             <span class="muted">${isAudio
               ? '文字稿来自会议转写结果，整理完成后自动更新。'
@@ -819,6 +828,39 @@
       const data = await api('/api/file/' + f.id + '/text');
       const box = $('#previewText');
       if (!box) return;
+      const audio = $('#previewAudio');
+      if (isAudio && Array.isArray(data.segments) && data.segments.length) {
+        box.classList.add('has-segments');
+        box.innerHTML = data.segments.map((s) => {
+          const start = Number(s.start) || 0;
+          const t = String(Math.floor(start / 60)).padStart(2, '0') + ':'
+            + String(Math.floor(start % 60)).padStart(2, '0');
+          return `<button type="button" class="seg-line" data-start="${start}">
+            <span class="seg-time">${t}</span><span class="seg-text">${esc(s.text)}</span></button>`;
+        }).join('');
+        const lines = Array.from(box.querySelectorAll('.seg-line'));
+        const highlight = (time) => {
+          let active = null;
+          lines.forEach((line) => {
+            const start = Number(line.dataset.start);
+            const nextLine = line.nextElementSibling;
+            const next = nextLine ? Number(nextLine.dataset.start) : Infinity;
+            const on = time >= start && time < next;
+            line.classList.toggle('active', on);
+            if (on) active = line;
+          });
+          if (active) active.scrollIntoView({ block: 'nearest' });
+        };
+        lines.forEach((line) => {
+          line.onclick = () => {
+            if (!audio) return;
+            audio.currentTime = Number(line.dataset.start);
+            audio.play();
+          };
+        });
+        if (audio) audio.addEventListener('timeupdate', () => highlight(audio.currentTime));
+        return;
+      }
       box.textContent = data.content || (isAudio
         ? '还没有文字稿。完成一次「整理」后，这里会显示对应文字稿。'
         : '（文件内容为空）');
@@ -826,6 +868,153 @@
       const box = $('#previewText');
       if (box) box.textContent = '加载失败：' + e.message;
     }
+  }
+
+  /* ================= 网页录音 ================= */
+
+  function pickRecorderMime() {
+    if (!window.MediaRecorder) return '';
+    const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+    return candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+  }
+
+  async function startRecording(meetingId) {
+    if (state.recording) {
+      toast('已有一场录音正在进行');
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+      toast('当前浏览器不支持网页录音，请改用上传录音', 'err');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      });
+      const mime = pickRecorderMime();
+      const recorder = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 64000 } : undefined);
+      const chunks = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size) chunks.push(e.data);
+      };
+      state.recording = {
+        meetingId: Number(meetingId),
+        title: state.meeting ? state.meeting.title : '',
+        recorder,
+        stream,
+        chunks,
+        mime: (recorder.mimeType || mime || 'audio/webm').split(';')[0],
+        startedAt: Date.now(),
+        pausedAt: 0,
+        pausedTotal: 0,
+        timer: null
+      };
+      recorder.onstop = () => finishRecording(state.recording ? state.recording.uploadOnStop !== false : true);
+      recorder.start(1000);
+      state.recording.timer = setInterval(renderRecBar, 1000);
+      renderRecBar();
+      toast('已开始录音');
+    } catch (e) {
+      toast('无法访问麦克风：' + (e.message || '请检查浏览器权限'), 'err');
+    }
+  }
+
+  async function stopRecording(upload = true) {
+    const r = state.recording;
+    if (!r) return Promise.resolve();
+    return new Promise((resolve) => {
+      r.resolveStop = resolve;
+      r.uploadOnStop = upload;
+      if (r.recorder.state === 'inactive') {
+        finishRecording(upload).finally(resolve);
+        return;
+      }
+      r.recorder.stop();
+    });
+  }
+
+  async function finishRecording(upload) {
+    const r = state.recording;
+    if (!r) return;
+    clearInterval(r.timer);
+    r.stream.getTracks().forEach((t) => t.stop());
+    const blob = new Blob(r.chunks, { type: r.mime });
+    state.recording = null;
+    renderRecBar();
+    if (upload && blob.size > 0) {
+      await uploadRecording(blob, r.meetingId, r.mime);
+    } else {
+      toast('录音已丢弃');
+    }
+    if (r.resolveStop) r.resolveStop();
+  }
+
+  async function uploadRecording(blob, meetingId, mime) {
+    const ext = mime.includes('mp4') ? 'm4a' : (mime.includes('ogg') ? 'ogg' : 'webm');
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const name = `网页录音-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`
+      + `-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.${ext}`;
+    const fd = new FormData();
+    fd.append('files', blob, name);
+    try {
+      const res = await fetch('/api/file/upload?meetingId=' + meetingId + '&uploadedBy=' + user.id, {
+        method: 'POST',
+        body: fd
+      });
+      const json = await res.json();
+      if (!json || json.code !== 0) throw new Error((json && json.message) || '上传失败');
+      const fileId = json.data.ids[0];
+      toast('录音已保存：' + name);
+      if (state.meeting && Number(state.meeting.id) === Number(meetingId)) {
+        await openMeeting(meetingId);
+      }
+      if (['FINISHED', 'MINUTES_PENDING'].includes(state.meeting && state.meeting.status)) {
+        modal('录音已保存', '是否立即用这段录音整理会议纪要？', async () => {
+          await doParseFile(fileId, false);
+        }, '立即整理');
+      }
+    } catch (e) {
+      toast('录音上传失败：' + e.message, 'err');
+    }
+  }
+
+  function renderRecBar() {
+    const bar = $('#recBar');
+    if (!bar) return;
+    const r = state.recording;
+    if (!r) {
+      bar.classList.remove('show');
+      bar.innerHTML = '';
+      return;
+    }
+    const elapsed = Math.floor((Date.now() - r.startedAt - r.pausedTotal) / 1000);
+    const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
+    const ss = String(elapsed % 60).padStart(2, '0');
+    const paused = r.recorder.state === 'paused';
+    bar.classList.add('show');
+    bar.innerHTML = `
+      <span class="rec-dot${paused ? ' paused' : ''}"></span>
+      <b>${paused ? '已暂停' : '录音中'} ${mm}:${ss}</b>
+      <span class="rec-meta">${esc(r.title || '会议录音')}</span>
+      <button type="button" class="btn sm ghost" data-rec="pause">${paused ? '继续' : '暂停'}</button>
+      <button type="button" class="btn sm danger" data-rec="stop">停止并保存</button>`;
+    const pauseBtn = bar.querySelector('[data-rec="pause"]');
+    const stopBtn = bar.querySelector('[data-rec="stop"]');
+    if (pauseBtn) {
+      pauseBtn.onclick = () => {
+        if (!state.recording) return;
+        if (state.recording.recorder.state === 'paused') {
+          state.recording.recorder.resume();
+          state.recording.pausedTotal += Date.now() - state.recording.pausedAt;
+        } else {
+          state.recording.recorder.pause();
+          state.recording.pausedAt = Date.now();
+        }
+        renderRecBar();
+      };
+    }
+    if (stopBtn) stopBtn.onclick = () => stopRecording(true);
   }
 
   /* ================= 批量生成纪要 ================= */
@@ -938,6 +1127,7 @@
           <span><b>开始</b>${fmt(m.startTime)}</span>
           <span><b>结束</b>${esc(meetingEndText(m))}</span>
           <span><b>地点</b>${esc(m.location || '—')}</span>
+          <span><b>模板</b>${esc((MEETING_TEMPLATES[m.templateType] || MEETING_TEMPLATES.GENERAL)[0])}</span>
         </div>
         <div class="doc-layout">
           <div class="doc-body">
@@ -1071,6 +1261,12 @@
     }
     if (['DRAFT', 'ONGOING'].includes(m.status)) {
       more.push(`<button class="btn sm danger" data-act="meeting-status" data-status="CANCELLED" data-id="${m.id}">取消会议</button>`);
+    }
+    if (m.status === 'ONGOING' && canEditMeeting(m)) {
+      const recordingThis = state.recording && Number(state.recording.meetingId) === Number(m.id);
+      html += recordingThis
+        ? `<button class="btn danger" data-act="record-stop" data-id="${m.id}">停止录音</button>`
+        : `<button class="btn" data-act="record-start" data-id="${m.id}">开始录音</button>`;
     }
     if (more.length) {
       html += `<details class="action-more"><summary class="btn ghost">更多操作</summary>
@@ -1667,6 +1863,10 @@
     modal(editing ? '编辑会议信息' : '新建会议', `
       <div class="field"><label>会议标题</label><input id="fTitle" placeholder="例如：登录模块进度会" value="${esc(m.title || '')}"></div>
       <div class="field"><label>归属部门</label><select id="fDept">${deptOptions}</select></div>
+      <div class="field"><label>会议模板</label>
+        <select id="fTemplate">${Object.entries(MEETING_TEMPLATES).map(([k, v]) =>
+          `<option value="${k}"${(m.templateType || 'GENERAL') === k ? ' selected' : ''}>${v[0]} · ${v[1]}</option>`).join('')}</select>
+      </div>
       <div class="field"><label>开始时间</label><input id="fStart" type="datetime-local" value="${startValue}"></div>
       <div class="form-hint">结束时间不用填写：点「结束会议」时会自动记录实际结束时间。</div>
       <div class="field"><label>会议地点</label><input id="fLoc" maxlength="128" placeholder="例如：3F 会议室" value="${esc(m.location || '')}"></div>
@@ -1681,6 +1881,7 @@
         title: title,
         organizerId: user.id,
         deptId: $('#fDept').value ? Number($('#fDept').value) : null,
+        templateType: $('#fTemplate').value,
         startTime: dt(start),
         location: $('#fLoc').value.trim(),
         participantIds: participantIds
@@ -2429,10 +2630,10 @@
         t.assigneeName ? esc(t.assigneeName) : '待指派',
         t.priority === 'HIGH' ? '高优先级' : ''
       ].filter(Boolean).join(' · ');
-      return `<article class="stick-note ${tone}${t.status === 'DONE' ? ' is-done' : ''}"
-        data-note-id="${t.id}" data-meeting-id="${t.meetingId || ''}"
+      return `<article class="stick-note ${tone}${t.status === 'DONE' ? ' is-done' : ''}${draggable ? ' can-drag' : ''}"
+        data-note-id="${t.id}" data-meeting-id="${t.meetingId || ''}" data-can-drag="${draggable}"
         data-search="${esc((t.content + ' ' + (t.meetingTitle || '') + ' ' + (t.assigneeName || '')).toLowerCase())}"
-        draggable="${draggable}" tabindex="0"
+        tabindex="0"
         aria-label="${esc(t.content)}，${draggable ? '可拖到右侧派发' : '按查看'}"
         title="${draggable ? '拖到右侧同事完成派发' : ''}">
         <span class="note-tape" aria-hidden="true"></span>
@@ -2571,41 +2772,76 @@
     const grid = $('#notesGrid');
     if (!grid) return;
 
-    grid.addEventListener('dragstart', (e) => {
+    grid.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch' || e.button !== 0) return;
       const note = e.target.closest('.stick-note');
-      if (!note || note.getAttribute('draggable') !== 'true') return;
-      e.dataTransfer.setData('text/plain', note.dataset.noteId);
-      e.dataTransfer.effectAllowed = 'move';
-      note.classList.add('dragging');
-      selectTodoNote(note);
-    });
-    grid.addEventListener('dragend', (e) => {
-      const note = e.target.closest('.stick-note');
-      if (note) note.classList.remove('dragging');
-      $$('.person-slot.drop-over').forEach((s) => s.classList.remove('drop-over'));
+      if (!note || note.dataset.canDrag !== 'true' || e.target.closest('button')) return;
+
+      const rect = note.getBoundingClientRect();
+      const offsetX = e.clientX - rect.left;
+      const offsetY = e.clientY - rect.top;
+      let active = false;
+      let ghost = null;
+      let hitSlot = null;
+
+      const move = (ev) => {
+        if (!active) {
+          if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 6) return;
+          active = true;
+          note.classList.add('dragging');
+          selectTodoNote(note);
+          ghost = note.cloneNode(true);
+          ghost.classList.add('drag-ghost');
+          ghost.classList.remove('selected', 'dragging');
+          ghost.style.width = rect.width + 'px';
+          ghost.style.height = rect.height + 'px';
+          document.body.appendChild(ghost);
+          document.body.classList.add('note-dragging');
+        }
+        ev.preventDefault();
+        ghost.style.left = (ev.clientX - offsetX) + 'px';
+        ghost.style.top = (ev.clientY - offsetY) + 'px';
+        const el = document.elementFromPoint(ev.clientX, ev.clientY);
+        const slot = el && el.closest('.person-slot');
+        if (slot !== hitSlot) {
+          $$('.person-slot.drop-over').forEach((s) => s.classList.remove('drop-over'));
+          hitSlot = slot;
+          if (slot) slot.classList.add('drop-over');
+        }
+      };
+
+      const finish = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+        document.body.classList.remove('note-dragging');
+        note.classList.remove('dragging');
+        if (ghost) ghost.remove();
+        $$('.person-slot.drop-over').forEach((s) => s.classList.remove('drop-over'));
+        if (active && hitSlot) {
+          state.suppressNoteClick = true;
+          setTimeout(() => { state.suppressNoteClick = false; }, 0);
+          openDispatchModal(Number(note.dataset.noteId), Number(hitSlot.dataset.personId));
+        }
+        active = false;
+        hitSlot = null;
+      };
+
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', finish);
+      window.addEventListener('pointercancel', finish);
     });
     grid.addEventListener('click', (e) => {
+      if (state.suppressNoteClick) return;
       if (e.target.closest('button')) return;
       selectTodoNote(e.target.closest('.stick-note'));
     });
 
     $$('.person-slot').forEach((slot) => {
-      slot.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-        slot.classList.add('drop-over');
-      });
-      slot.addEventListener('dragleave', () => slot.classList.remove('drop-over'));
-      slot.addEventListener('drop', (e) => {
-        e.preventDefault();
-        slot.classList.remove('drop-over');
-        const id = Number(e.dataTransfer.getData('text/plain'));
-        if (id) openDispatchModal(id, Number(slot.dataset.personId));
-      });
       slot.addEventListener('click', () => {
         if (!state.selectedTodoId) { toast('先点一张便签，再点同事'); return; }
         const note = $(`#notesGrid .stick-note[data-note-id="${state.selectedTodoId}"]`);
-        if (note && note.getAttribute('draggable') !== 'true') {
+        if (note && note.dataset.canDrag !== 'true') {
           toast('只有待确认的草稿可以派发');
           return;
         }
@@ -2650,7 +2886,7 @@
       if (e.key === 'd' || e.key === 'D') {
         e.preventDefault();
         const note = notes[current];
-        if (!note || note.getAttribute('draggable') !== 'true') {
+        if (!note || note.dataset.canDrag !== 'true') {
           toast('只有待确认的草稿可以派发');
           return;
         }
@@ -2833,9 +3069,17 @@
         case 'meeting-status': {
           const target = el.dataset.status;
           const run = async () => {
+            if ((target === 'CANCELLED' || target === 'FINISHED') && state.recording
+                && Number(state.recording.meetingId) === Number(id)) {
+              await stopRecording(target === 'FINISHED');
+            }
             await api('/api/meeting/' + id + '/status?status=' + target + '&operatorId=' + user.id, { method: 'POST' });
             toast(target === 'CANCELLED' ? '会议已取消' : '会议状态已更新');
             await openMeeting(id);
+            if (target === 'ONGOING') {
+              modal('会议已开始', '是否同时录制本次会议？录音会保存到本机部署的服务端，结束后可一键整理。',
+                async () => startRecording(id), '开始录音');
+            }
           };
           if (target === 'CANCELLED') {
             confirmDanger('取消会议', '取消后会议不再推进，已生成的纪要仍会保留。确认取消？', run, '确认取消');
@@ -2851,6 +3095,12 @@
           if (fileInput) fileInput.click();
           break;
         }
+        case 'record-start':
+          await startRecording(id);
+          break;
+        case 'record-stop':
+          await stopRecording(true);
+          break;
         case 'file-filter':
           state.fileFilter.category = el.dataset.category || '';
           await openMeeting(state.meeting.id);
@@ -3009,6 +3259,78 @@
     }
   }
 
+  function bindGlobalSearch() {
+    const trigger = $('#searchTrigger');
+    if (trigger) trigger.onclick = openSearchPalette;
+    document.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        openSearchPalette();
+      }
+    });
+  }
+
+  function openSearchPalette() {
+    if ($('#searchPalette')) return;
+    const root = document.createElement('div');
+    root.id = 'searchPalette';
+    root.className = 'search-palette';
+    root.innerHTML = `
+      <div class="sp-mask"></div>
+      <div class="sp-panel" role="dialog" aria-modal="true" aria-label="全局检索">
+        <div class="sp-head"><span>全局检索</span><span class="sp-hint">ESC 关闭</span></div>
+        <input id="spInput" placeholder="搜索会议、纪要、待办、转写…" autocomplete="off">
+        <div class="sp-results" id="spResults"><div class="sp-empty">输入关键词开始检索</div></div>
+      </div>`;
+    document.body.appendChild(root);
+    const close = () => root.remove();
+    root.querySelector('.sp-mask').onclick = close;
+    root.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+    const input = root.querySelector('#spInput');
+    const results = root.querySelector('#spResults');
+
+    const render = (data) => {
+      const groups = [['meetings', '会议'], ['minutes', '纪要'], ['todos', '待办'], ['files', '转写']];
+      const html = groups.map(([key, label]) => {
+        const list = data[key] || [];
+        if (!list.length) return '';
+        return `<div class="sp-group"><div class="sp-group-title">${label}</div>${list.map((item) => `
+          <button type="button" class="sp-item" data-meeting="${item.meetingId || ''}">
+            <span class="sp-title">${esc(item.title || item.meetingTitle || '')}</span>
+            <span class="sp-snippet">${esc(item.snippet || '')}</span>
+          </button>`).join('')}</div>`;
+      }).join('');
+      results.innerHTML = html || '<div class="sp-empty">没有匹配结果</div>';
+      results.querySelectorAll('.sp-item').forEach((btn) => {
+        btn.onclick = () => {
+          close();
+          const id = Number(btn.dataset.meeting);
+          if (id) openMeeting(id);
+          else toast('该结果未关联会议');
+        };
+      });
+    };
+
+    let timer = null;
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      const kw = input.value.trim();
+      if (!kw) {
+        results.innerHTML = '<div class="sp-empty">输入关键词开始检索</div>';
+        return;
+      }
+      timer = setTimeout(async () => {
+        try {
+          const data = await api('/api/search?keyword=' + encodeURIComponent(kw) + '&limit=5');
+          render(data);
+        } catch (e) {
+          results.innerHTML = `<div class="sp-empty">检索失败：${esc(e.message)}</div>`;
+        }
+      }, 200);
+    });
+    input.focus();
+  }
+
   async function init() {
     $('#userName').textContent = user.name;
     $('#avatar').textContent = (user.name || '?').slice(0, 1);
@@ -3022,7 +3344,11 @@
     });
     $('#view').addEventListener('click', onViewClick);
     bindTaskDock();
+    bindGlobalSearch();
     window.addEventListener('beforeunload', () => {
+      if (state.recording) {
+        state.recording.stream.getTracks().forEach((t) => t.stop());
+      }
       stopTaskPoller();
       state.tasks.forEach((t) => {
         if (t.removeTimer) clearTimeout(t.removeTimer);

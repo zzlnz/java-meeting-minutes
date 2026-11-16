@@ -32,6 +32,8 @@ public class MeetingFile {
     private String errorMsg;
     /** 该文件的转写/正文，预览和批量生成使用，避免多文件互相覆盖 */
     private String content;
+    /** ASR 分句时间戳 JSON，用于录音与文字联动 */
+    private String transcriptSegments;
     /** ASR / MANUAL */
     private String contentSource;
     private Long uploadedBy;

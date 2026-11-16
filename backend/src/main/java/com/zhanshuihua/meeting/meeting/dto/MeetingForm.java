@@ -26,6 +26,9 @@ public class MeetingForm {
 
     private String location;
 
+    /** GENERAL / REVIEW / WEEKLY / ONE_ON_ONE / RETRO */
+    private String templateType;
+
     /** 参会人 id 列表，允许为空 */
     private List<Long> participantIds;
 }

@@ -104,6 +104,7 @@ public class MeetingService {
         // 结束时间不通过表单填写，会议结束时由 changeStatus 自动记录
         m.setEndTime(null);
         m.setLocation(trimToNull(form.getLocation()));
+        m.setTemplateType(normalizeTemplate(form.getTemplateType()));
         m.setStatus("DRAFT");
         meetingMapper.insert(m);
 
@@ -128,6 +129,7 @@ public class MeetingService {
         m.setStartTime(form.getStartTime());
         // 结束时间由“结束会议”自动记录，编辑会议信息时不允许覆盖
         m.setLocation(trimToNull(form.getLocation()));
+        m.setTemplateType(normalizeTemplate(form.getTemplateType()));
         meetingMapper.updateById(m);
 
         if (form.getParticipantIds() != null) {
@@ -177,6 +179,17 @@ public class MeetingService {
             return null;
         }
         return value.trim();
+    }
+
+    private String normalizeTemplate(String type) {
+        if (!StringUtils.hasText(type)) {
+            return "GENERAL";
+        }
+        String v = type.trim().toUpperCase();
+        return switch (v) {
+            case "REVIEW", "WEEKLY", "ONE_ON_ONE", "RETRO" -> v;
+            default -> "GENERAL";
+        };
     }
 
     public void changeStatus(Long id, String target, Long operatorId) {
@@ -384,6 +397,7 @@ public class MeetingService {
             vo.setEndTime(m.getEndTime());
             vo.setLocation(m.getLocation());
             vo.setStatus(m.getStatus());
+            vo.setTemplateType(normalizeTemplate(m.getTemplateType()));
             vo.setAudioName(m.getAudioName());
             vo.setAudioSize(m.getAudioSize());
             vo.setHasAudio(StringUtils.hasText(m.getAudioPath()));

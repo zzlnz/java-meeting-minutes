@@ -48,7 +48,8 @@ public class MinutesPipeline {
     public AiMinutesJson extract(Long taskId, Meeting meeting, String chunk,
                                  int index, int total, List<String> names) {
         String userPrompt = PromptTemplates.extractUser(
-                meeting.getTitle(), meeting.getStartTime(), names, index, total, chunk);
+                meeting.getTitle(), meeting.getStartTime(), names, index, total, chunk,
+                meeting.getTemplateType());
         long start = System.currentTimeMillis();
         try {
             LlmClient.LlmResponse response = llmClient.chat(PromptTemplates.extractSystem(), userPrompt);

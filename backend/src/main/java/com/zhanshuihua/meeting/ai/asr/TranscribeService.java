@@ -10,4 +10,11 @@ public interface TranscribeService {
      * @return 转写全文
      */
     String transcribe(String audioPath);
+
+    /**
+     * 带分句时间戳的转写；默认实现不带时间戳，便于 Mock。
+     */
+    default TranscribeResult transcribeDetail(String audioPath) {
+        return new TranscribeResult(transcribe(audioPath), null);
+    }
 }

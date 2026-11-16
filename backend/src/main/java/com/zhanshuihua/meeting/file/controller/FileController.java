@@ -109,8 +109,16 @@ public class FileController {
             HttpServletResponse response) throws IOException {
         Path path = fileService.previewPath(id);
         long length = Files.size(path);
-        MediaType mediaType = MediaTypeFactory.getMediaType(path.getFileName().toString())
-                .orElse(MediaType.APPLICATION_OCTET_STREAM);
+        String fileName = path.getFileName().toString().toLowerCase();
+        MediaType mediaType;
+        if (fileName.endsWith(".webm")) {
+            mediaType = MediaType.parseMediaType("audio/webm");
+        } else if (fileName.endsWith(".ogg")) {
+            mediaType = MediaType.parseMediaType("audio/ogg");
+        } else {
+            mediaType = MediaTypeFactory.getMediaType(fileName)
+                    .orElse(MediaType.APPLICATION_OCTET_STREAM);
+        }
         response.setContentType(mediaType.toString());
         response.setHeader(HttpHeaders.ACCEPT_RANGES, "bytes");
 

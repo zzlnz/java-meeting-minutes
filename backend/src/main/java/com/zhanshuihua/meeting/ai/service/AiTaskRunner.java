@@ -93,17 +93,23 @@ public class AiTaskRunner {
         updateFileStatusByTaskNo(t.getTaskNo(), "TRANSCRIBING", null);
         Meeting meeting = meetingService.getMeeting(t.getBizId());
         String transcript;
+        String segmentsJson = null;
         boolean existing = StringUtils.hasText(meeting.getTranscript());
         if (existing) {
             transcript = meeting.getTranscript();
+            segmentsJson = file == null ? null : file.getTranscriptSegments();
         } else {
             if (!StringUtils.hasText(meeting.getAudioPath())) {
                 throw new BizException("该会议既没有录音也没有文字稿");
             }
-            transcript = transcribeService.transcribe(meeting.getAudioPath());
+            com.zhanshuihua.meeting.ai.asr.TranscribeResult tr =
+                    transcribeService.transcribeDetail(meeting.getAudioPath());
+            transcript = tr.text();
+            segmentsJson = tr.segmentsJson();
         }
         traceService.artifact(t.getId(), "TRANSCRIBE_RAW", transcript);
         transcript = corrector.correct(transcript);
+        segmentsJson = correctSegments(segmentsJson);
         traceService.artifact(t.getId(), "TRANSCRIBE", transcript);
         if (!existing) {
             meetingService.applyTranscript(meeting.getId(), transcript, "ASR");
@@ -112,7 +118,7 @@ public class AiTaskRunner {
             String source = existing
                     ? (StringUtils.hasText(file.getContentSource()) ? file.getContentSource() : "MANUAL")
                     : "ASR";
-            saveFileContent(file, transcript, source);
+            saveFileContent(file, transcript, source, segmentsJson);
         }
 
         // ② 切块
@@ -296,10 +302,18 @@ public class AiTaskRunner {
         }
 
         String transcript;
+        String segmentsJson = null;
         if (audio) {
             // 已成功转写过的文件直接复用，避免重跑时重复调用 ASR
-            transcript = StringUtils.hasText(file.getContent())
-                    ? file.getContent() : transcribeService.transcribe(file.getFilePath());
+            if (StringUtils.hasText(file.getContent())) {
+                transcript = file.getContent();
+                segmentsJson = file.getTranscriptSegments();
+            } else {
+                com.zhanshuihua.meeting.ai.asr.TranscribeResult tr =
+                        transcribeService.transcribeDetail(file.getFilePath());
+                transcript = tr.text();
+                segmentsJson = tr.segmentsJson();
+            }
         } else {
             transcript = StringUtils.hasText(file.getContent())
                     ? file.getContent() : contentReader.readText(file);
@@ -309,7 +323,7 @@ public class AiTaskRunner {
         }
 
         String corrected = corrector.correct(transcript);
-        saveFileContent(file, corrected, audio ? "ASR" : "MANUAL");
+        saveFileContent(file, corrected, audio ? "ASR" : "MANUAL", correctSegments(segmentsJson));
 
         item.setProgress(15);
         batchItemMapper.updateById(item);
@@ -415,8 +429,35 @@ public class AiTaskRunner {
     }
 
     private void saveFileContent(MeetingFile file, String content, String source) {
+        saveFileContent(file, content, source, null);
+    }
+
+    /** 分句文本也走一次术语纠错，保证预览与正文一致。 */
+    private String correctSegments(String segmentsJson) {
+        if (!StringUtils.hasText(segmentsJson)) {
+            return null;
+        }
+        try {
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> segments = objectMapper.readValue(segmentsJson, List.class);
+            for (Map<String, Object> segment : segments) {
+                Object text = segment.get("text");
+                if (text != null) {
+                    segment.put("text", corrector.correct(String.valueOf(text)));
+                }
+            }
+            return objectMapper.writeValueAsString(segments);
+        } catch (Exception e) {
+            return segmentsJson;
+        }
+    }
+
+    private void saveFileContent(MeetingFile file, String content, String source, String segmentsJson) {
         file.setContent(content);
         file.setContentSource(source);
+        if (StringUtils.hasText(segmentsJson)) {
+            file.setTranscriptSegments(segmentsJson);
+        }
         fileMapper.updateById(file);
     }
 

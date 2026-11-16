@@ -2,6 +2,7 @@ package com.zhanshuihua.meeting.file.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhanshuihua.meeting.ai.dto.AiTaskVO;
 import com.zhanshuihua.meeting.ai.service.AiTaskService;
 import com.zhanshuihua.meeting.common.AuditService;
@@ -49,7 +50,10 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class FileService {
 
-    private static final Set<String> EXT_WHITE_LIST = Set.of("mp3", "m4a", "wav", "aac", "amr", "txt");
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private static final Set<String> EXT_WHITE_LIST = Set.of(
+            "mp3", "m4a", "wav", "aac", "amr", "webm", "ogg", "mp4", "txt");
     private static final Set<String> RUNNING_STATUS = Set.of(
             "QUEUED", "PARSING", "TRANSCRIBING", "EXTRACTING");
     private static final long MAX_TEXT_SIZE = 2L * 1024 * 1024;
@@ -388,6 +392,13 @@ public class FileService {
         data.put("category", f.getCategory());
         data.put("contentSource", f.getContentSource());
         data.put("content", content == null ? "" : content);
+        if (StringUtils.hasText(f.getTranscriptSegments())) {
+            try {
+                data.put("segments", JSON.readValue(f.getTranscriptSegments(), List.class));
+            } catch (Exception ignored) {
+                // 历史脏数据不影响文本预览
+            }
+        }
         return data;
     }
 

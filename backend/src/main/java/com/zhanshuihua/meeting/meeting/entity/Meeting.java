@@ -23,6 +23,7 @@ public class Meeting {
     private LocalDateTime endTime;
     private String location;
     private String status;
+    private String templateType;
     private String audioPath;
     private String audioName;
     private Long audioSize;

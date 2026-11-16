@@ -33,6 +33,11 @@ public class WhisperTranscribeService implements TranscribeService {
 
     @Override
     public String transcribe(String audioPath) {
+        return transcribeDetail(audioPath).text();
+    }
+
+    @Override
+    public TranscribeResult transcribeDetail(String audioPath) {
         Path source = Paths.get(audioPath).toAbsolutePath().normalize();
         if (!Files.exists(source)) {
             throw new BizException("音频文件不存在：" + audioPath);
@@ -69,7 +74,9 @@ public class WhisperTranscribeService implements TranscribeService {
                 throw new BizException("转写结果为空，请检查录音是否有人声");
             }
             log.info("whisper 转写完成，耗时 {}s，字数 {}", result.get("elapsed"), text.length());
-            return text;
+            String segmentsJson = objectMapper.writeValueAsString(
+                    result.getOrDefault("segments", java.util.List.of()));
+            return new TranscribeResult(text, segmentsJson);
         } catch (BizException e) {
             throw e;
         } catch (Exception e) {
