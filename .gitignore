@@ -23,8 +23,10 @@ start.local.sh
 *.iml
 .vscode/
 
-# Logs / temp
+# Logs / temp / runtime pid files
 *.log
+logs/
+.run/
 backend/nohup.out
 asr_test.txt
 demo.txt
@@ -35,3 +37,16 @@ meeting.txt
 
 # Local agent workspace (not part of the project)
 .trae/
+
+# 自动生成的 PPT 工作目录（体积大，不纳入版本管理）
+会议智记-答辩PPT*/
+答辩材料/ppt-work/
+答辩材料/会议智记答辩_ppt169_*/
+
+# Android / Gradle build output
+cooler-app/.gradle/
+cooler-app/build/
+cooler-app/app/build/
+cooler-app/local.properties
+cooler-app/keystore.properties
+cooler-app/keystore/

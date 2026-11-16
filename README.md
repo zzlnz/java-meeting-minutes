@@ -187,21 +187,64 @@ cp backend/application-local.yml.example backend/application-local.yml
 # 编辑 backend/application-local.yml，填入本机 meeting 账号密码
 ```
 
-### 5.3 启动
+### 5.3 一键启动（推荐）
+
+脚本会自动完成：环境变量加载 → JDK/Maven 校验 → 配置文件校验 → MySQL/Ollama 启动 → 端口占用检测 → 按需构建 → 启动服务 → 健康检查 → 打开浏览器。
+
+**macOS / Linux**
+
+```bash
+chmod +x start.sh    # 仅首次需要
+./start.sh
+```
+
+macOS 也可以在 Finder 中双击 `start.command`，会自动打开“终端”执行（`.sh` 双击只会用编辑器打开，不会运行）。
+
+**Windows**
+
+```bat
+start.bat
+```
+
+两端命令一致：
+
+| 命令 | 作用 |
+|---|---|
+| `./start.sh` / `start.bat` | 启动 |
+| `./start.sh restart` / `start.bat restart` | 重启 |
+| `./start.sh stop` / `start.bat stop` | 停止 |
+| `./start.sh status` / `start.bat status` | 查看状态 |
+| `./start.sh logs` / `start.bat logs` | 实时查看日志 |
+
+启动成功后访问 <http://localhost:8080>；运行日志在 `logs/`，进程号在 `.run/app.pid`。
+
+**自动校验与错误指引**
+
+| 检查项 | 失败时的处理 |
+|---|---|
+| JDK 17 | 给出 brew / apt / winget 安装命令 |
+| Maven（仅在需要构建时） | 给出安装命令，或提示继续使用已有 jar |
+| `backend/application-local.yml` | 提示从 example 复制并填写数据库密码 |
+| 数据库密码为空/占位符 | 明确指出需要修改的字段 |
+| 8080 端口 | 自动结束本项目旧进程；被其他程序占用时打印进程与释放命令 |
+| MySQL 3306 | 自动尝试启动，失败时给出系统服务命令 |
+| Ollama / ffmpeg / mlx-whisper | 只警告，不影响纯业务功能 |
+
+**注意事项**
+
+- 首次使用前仍需完成 5.1 依赖安装与 5.2 数据库初始化。
+- 脚本可重复执行：服务已运行时只做健康检查，不会重复启动。
+- 关闭终端不影响服务（macOS/Linux 使用 `nohup`，Linux 额外用 `setsid`）。
+- Windows 请通过 `start.bat` 调用；若提示执行策略限制，脚本内部已使用 `-ExecutionPolicy Bypass`。
+- AI 转写依赖 mlx-whisper，仅 macOS 可用；其他平台可使用文字稿，或把 `ai.asr.provider` 改为 `mock`。
+
+**手动启动（脚本不可用时）**
 
 ```bash
 cd backend
 mvn -DskipTests package
 java -jar target/meeting-ai-0.0.1-SNAPSHOT.jar
 ```
-
-或直接：
-
-```bash
-./start.sh
-```
-
-打开 <http://localhost:8080>。
 
 ### 5.4 演示账号
 
