@@ -26,13 +26,13 @@
   };
 
   const STAGES = {
-    QUEUED: '排队中',
-    TRANSCRIBE: '语音转写',
-    SEGMENT: '文本切块',
-    EXTRACT: '要点抽取',
-    MERGE: '多块归并',
-    NORMALIZE: '规则归一化',
-    DONE: '完成'
+    QUEUED: '已排队',
+    TRANSCRIBE: '正在听录音',
+    SEGMENT: '正在分段',
+    EXTRACT: '正在提炼要点',
+    MERGE: '正在合并内容',
+    NORMALIZE: '正在校对',
+    DONE: '已完成'
   };
 
   const ROLE = { ADMIN: '管理员', MANAGER: '部门经理', EMPLOYEE: '员工' };
@@ -344,8 +344,44 @@
     const meetings = (meetingData.records || []).filter((m) => m.status !== 'CANCELLED'
       && (user.role === 'ADMIN' || Number(m.organizerId) === Number(user.id)));
 
-    const stat = (label, value, cls) =>
-      `<div class="home-stat ${cls || ''}"><div class="v">${value}</div><div class="k">${label}</div></div>`;
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const todayKey = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+    const dateLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(now);
+    const hour = now.getHours();
+    const greeting = hour < 12 ? '上午好' : (hour < 18 ? '下午好' : '晚上好');
+
+    const sorted = meetings.slice().sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)));
+    const todays = sorted.filter((m) => String(m.startTime || '').slice(0, 10) === todayKey);
+    const upcoming = sorted
+      .filter((m) => String(m.startTime || '').slice(0, 10) > todayKey)
+      .slice(0, 3);
+    const later = sorted
+      .filter((m) => String(m.startTime || '').slice(0, 10) !== todayKey)
+      .slice(0, 4);
+
+    const timeText = (m) => {
+      const t = String(m.startTime || '');
+      return t.length >= 16 ? t.slice(11, 16) : '—';
+    };
+
+    const timelineRow = (m) => {
+      const live = m.status === 'ONGOING';
+      const na = nextAction(m, null);
+      return `
+        <div class="tl-row${live ? ' is-live' : ''}" data-act="open-meeting" data-id="${m.id}">
+          <div class="tl-time">${timeText(m)}</div>
+          <div class="tl-rail">${live ? '<span class="wave"><i></i><i></i><i></i></span>' : '<span class="tl-dot"></span>'}</div>
+          <div class="tl-main">
+            <div class="content">${esc(m.title)}</div>
+            <div class="sub">${esc(meetingTimeRange(m))}</div>
+          </div>
+          <div class="tl-side">
+            ${pill(MEETING_STATUS, m.status)}
+            ${na ? `<span class="next-hint">${esc(na.label)}</span>` : ''}
+          </div>
+        </div>`;
+    };
 
     const todoRows = myTodos.slice(0, 5).map((t) => `
       <div class="home-row">
@@ -367,7 +403,7 @@
         </div>
       </div>`).join('');
 
-    const meetingRows = meetings.slice(0, 6).map((m) => {
+    const meetingRows = later.map((m) => {
       const na = nextAction(m, null);
       return `
         <div class="home-row clickable" data-act="open-meeting" data-id="${m.id}">
@@ -381,16 +417,45 @@
         </div>`;
     }).join('');
 
+    const timelineHtml = todays.length
+      ? todays.map(timelineRow).join('')
+      : `<div class="empty">今天没有会议安排${upcoming.length ? '，可以先看看接下来的会议' : ''}。</div>`;
+
+    const upcomingHtml = upcoming.length ? `
+      <div class="timeline-upcoming">
+        <div class="timeline-subtitle">接下来</div>
+        ${upcoming.map((m) => `
+          <div class="tl-row" data-act="open-meeting" data-id="${m.id}">
+            <div class="tl-time">${esc(fmt(m.startTime).slice(5, 10))}</div>
+            <div class="tl-rail"><span class="tl-dot"></span></div>
+            <div class="tl-main">
+              <div class="content">${esc(m.title)}</div>
+              <div class="sub">${esc(meetingTimeRange(m))}</div>
+            </div>
+            <div class="tl-side">${pill(MEETING_STATUS, m.status)}</div>
+          </div>`).join('')}
+      </div>` : '';
+
+    const overdue = Number(summary.overdue || 0);
+
     $('#view').innerHTML = `
-      <div class="page-head">
-        <div><h2>工作台</h2><p class="muted">${esc(user.name)}，这是你现在需要处理的事项</p></div>
-        <div><button class="btn primary" data-act="new-meeting">+ 新建会议</button></div>
+      <div class="page-head home-head">
+        <div>
+          <div class="eyebrow">${esc(dateLabel)}</div>
+          <h2>${greeting}，${esc(user.name)}</h2>
+          <p class="muted">今天有 ${todays.length} 场会议 · ${myTodos.length} 件待办需要处理</p>
+        </div>
+        <div class="head-actions"><button class="btn primary" data-act="new-meeting">+ 新建会议</button></div>
       </div>
-      <div class="home-stats">
-        ${stat('待接收', summary.pending || 0, 'amber')}
-        ${stat('进行中', summary.doing || 0, 'blue')}
-        ${stat('已逾期', summary.overdue || 0, 'red')}
-        ${stat('我发起的草稿', summary.draftMine || 0, 'purple')}
+      <div class="home-overview">
+        <span class="ov"><b>${todays.length}</b> 今日会议</span>
+        <span class="ov"><b>${myTodos.length}</b> 待我处理</span>
+        <span class="ov${overdue > 0 ? ' is-danger' : ''}"><b>${overdue}</b> 已逾期</span>
+      </div>
+      <div class="card home-card timeline-card">
+        <div class="card-head"><h3>今日会议</h3><button class="btn sm ghost" data-act="back-meetings">全部会议</button></div>
+        <div class="timeline">${timelineHtml}</div>
+        ${upcomingHtml}
       </div>
       <div class="home-grid">
         <div class="card home-card">
@@ -403,7 +468,7 @@
         </div>
       </div>
       <div class="card home-card">
-        <div class="card-head"><h3>会议下一步</h3><button class="btn sm ghost" data-act="back-meetings">全部会议</button></div>
+        <div class="card-head"><h3>接下来</h3><button class="btn sm ghost" data-act="back-meetings">全部会议</button></div>
         ${meetingRows || '<div class="empty">没有需要推进的会议</div>'}
       </div>`;
   }
@@ -486,12 +551,12 @@
   }
 
   const FILE_STATUS = {
-    UPLOADED: ['待解析', 'gray'],
-    QUEUED: ['排队中', 'gray'],
-    PARSING: ['解析中', 'blue'],
+    UPLOADED: ['待整理', 'gray'],
+    QUEUED: ['已排队', 'gray'],
+    PARSING: ['整理中', 'blue'],
     TRANSCRIBING: ['转写中', 'blue'],
-    EXTRACTING: ['抽取中', 'blue'],
-    SUCCESS: ['已解析', 'green'],
+    EXTRACTING: ['提炼中', 'blue'],
+    SUCCESS: ['已整理', 'green'],
     FAILED: ['失败', 'red']
   };
 
@@ -515,7 +580,7 @@
         <td class="file-actions">
           <button class="btn sm ghost" data-act="preview-file" data-id="${f.id}">预览</button>
           <button class="btn sm ${running ? '' : 'primary'}" data-act="parse-file" data-id="${f.id}" ${running ? 'disabled' : ''}>
-            ${f.parseStatus === 'SUCCESS' ? '重新解析' : '解析'}
+            ${f.parseStatus === 'SUCCESS' ? '重新整理' : '整理'}
           </button>
           <button class="btn sm ghost" data-act="edit-file-tags" data-id="${f.id}">标签</button>
           <button class="btn sm danger" data-act="delete-file" data-id="${f.id}">删除</button>
@@ -531,7 +596,7 @@
       <div class="card-head">
         <h3>会议文件 <span class="muted">${(files || []).length} 个</span></h3>
         <div class="head-actions">
-          <button class="btn sm primary" data-act="batch-parse-files">批量生成纪要</button>
+          <button class="btn sm primary" data-act="batch-parse-files">批量整理纪要</button>
           <button class="btn sm" data-act="upload-files">+ 上传文件</button>
           <button class="btn sm ghost" data-act="batch-delete-files">删除选中</button>
         </div>
@@ -541,15 +606,15 @@
         <input id="fileSearch" class="search-input" placeholder="搜索文件名，回车确认" value="${esc(state.fileFilter.keyword)}">
       </div>
       ${rows ? `<div class="table-card"><table>
-        <thead><tr><th><input type="checkbox" id="fileSelectAll" title="全选"></th><th>文件</th><th>大小</th><th>解析状态</th><th>操作</th></tr></thead>
+        <thead><tr><th><input type="checkbox" id="fileSelectAll" title="全选"></th><th>文件</th><th>大小</th><th>整理状态</th><th>操作</th></tr></thead>
         <tbody>${rows}</tbody></table></div>`
-        : '<div class="empty">还没有文件。上传录音或 txt 文字稿后，可勾选多个文件点「批量生成纪要」。</div>'}
+        : '<div class="empty">还没有文件。上传录音或 txt 文字稿后，可勾选多个文件点「批量整理纪要」。</div>'}
       <div class="upload-progress" id="uploadProgress" style="display:none">
         <div class="row"><b id="uploadText">0%</b><span class="muted">正在上传…</span></div>
         <div class="bar"><i id="uploadBar"></i></div>
       </div>
       <input type="file" id="fileInputMulti" accept=".mp3,.m4a,.wav,.aac,.amr,.txt" multiple hidden>
-      <div class="hint-line">支持录音和 txt 文字稿，可多选；勾选文件后点「批量生成纪要」会生成一份统一纪要草稿。</div>
+      <div class="hint-line">支持录音和 txt 文字稿，可多选；勾选文件后点「批量整理纪要」会生成一份统一纪要草稿。</div>
     </div>`;
   }
 
@@ -591,9 +656,9 @@
       if (autoParse && r.ids && r.ids.length) {
         await doParseFile(r.ids[0], true);
       } else if (r.ids && r.ids.length > 1) {
-        toast('请勾选文件后点「批量生成纪要」，一次生成统一纪要');
+        toast('请勾选文件后点「批量整理纪要」，一次生成统一纪要');
       } else {
-        toast('文件已就绪；结束会议后可点「解析」生成纪要');
+        toast('文件已就绪；结束会议后可点「整理」生成纪要');
       }
     } catch (e) {
       toast(friendlyError(e), 'err');
@@ -651,10 +716,10 @@
 
   async function doParseFile(fileId, silent) {
     try {
-      if (!silent) toast('正在创建解析任务…');
+      if (!silent) toast('正在创建整理任务…');
       const task = await api('/api/file/' + fileId + '/parse?operatorId=' + user.id, { method: 'POST' });
       trackTask(task, state.meeting ? state.meeting.title : '');
-      if (!silent) toast('已开始解析，任务在后台执行，可继续浏览其他页面');
+      if (!silent) toast('已开始整理，任务在后台执行，可继续浏览其他页面');
     } catch (e) {
       toast(friendlyError(e), 'err');
     }
@@ -684,7 +749,7 @@
           <pre class="preview-text" id="previewText">加载中…</pre>
           <div class="preview-foot">
             <span class="muted">${isAudio
-              ? '文字稿来自会议转写结果，解析完成后自动更新。'
+              ? '文字稿来自会议转写结果，整理完成后自动更新。'
               : '仅展示文本内容，不会修改文件。'}</span>
             <button class="btn ghost" id="previewCloseBtn">关闭</button>
           </div>
@@ -707,7 +772,7 @@
       const box = $('#previewText');
       if (!box) return;
       box.textContent = data.content || (isAudio
-        ? '还没有文字稿。完成一次「解析」后，这里会显示对应文字稿。'
+        ? '还没有文字稿。完成一次「整理」后，这里会显示对应文字稿。'
         : '（文件内容为空）');
     } catch (e) {
       const box = $('#previewText');
@@ -725,7 +790,7 @@
     if (!state.meeting) return;
     const ids = selectedFileIds();
     if (!ids.length) {
-      toast('请先勾选要生成纪要的文件');
+      toast('请先勾选要整理的文件');
       return;
     }
     let data;
@@ -736,7 +801,7 @@
       toast(friendlyError(e), 'err');
       return;
     }
-    modal('批量生成纪要', renderBatchPrecheckHtml(data), async () => {
+    modal('批量整理纪要', renderBatchPrecheckHtml(data), async () => {
       if (!data.canStart) {
         throw new Error(data.blockReason || '当前条件不满足，无法开始');
       }
@@ -744,7 +809,7 @@
       const task = await api('/api/file/batch-parse?meetingId=' + state.meeting.id
         + '&operatorId=' + user.id, { method: 'POST', body: { fileIds: eligibleIds } });
       trackTask(task, state.meeting ? state.meeting.title : '');
-      toast('已创建批量生成任务，可在右下角查看进度');
+      toast('已创建批量整理任务，可在右下角查看进度');
     }, '开始生成');
     if (!data.canStart) {
       const ok = $('#mOk');
@@ -854,7 +919,7 @@
         <summary class="card-head"><h3>转写全文</h3><span class="muted">${m.hasTranscript ? '来源：' + (m.audioName ? 'ASR' : '手工录入') : '点击展开'}</span></summary>
         ${m.hasTranscript
           ? '<pre class="transcript" id="transcriptBox">加载中…</pre>'
-          : '<div class="empty">还没有转写文本。上传录音后 AI 生成，或直接上传 txt 文字稿。</div>'}
+          : '<div class="empty">还没有转写文本。上传录音后自动整理，或直接上传 txt 文字稿。</div>'}
       </details>`;
 
     const fileSearch = $('#fileSearch');
@@ -902,9 +967,9 @@
     if (!minutes) {
       if (!canEditMeeting(m)) return null;
       if (m.hasTranscript || m.hasAudio) {
-        return { label: '生成纪要', act: 'gen-ai', hint: '已有录音或转写，可直接生成草稿' };
+        return { label: '整理纪要', act: 'gen-ai', hint: '已有录音或转写，可直接整理出草稿' };
       }
-      return { label: '上传录音并生成', act: 'upload-files', hint: '上传录音或文字稿后自动生成纪要' };
+      return { label: '上传录音并整理', act: 'upload-files', hint: '上传录音或文字稿后自动整理纪要' };
     }
     if (minutes.confirmStatus === 'DRAFT') {
       if (!canEditMinutes(m, minutes)) return null;
@@ -943,7 +1008,7 @@
       more.push(`<button class="btn sm ghost" data-act="manual-minutes" data-id="${m.id}">手动写纪要</button>`);
     }
     if (['FINISHED', 'MINUTES_PENDING'].includes(m.status) && (!main || main.act !== 'gen-ai')) {
-      more.push(`<button class="btn sm ghost" data-act="gen-ai" data-id="${m.id}">重新生成纪要</button>`);
+      more.push(`<button class="btn sm ghost" data-act="gen-ai" data-id="${m.id}">重新整理</button>`);
     }
     if (['DRAFT', 'ONGOING'].includes(m.status)) {
       more.push(`<button class="btn sm danger" data-act="meeting-status" data-status="CANCELLED" data-id="${m.id}">取消会议</button>`);
@@ -974,7 +1039,7 @@
           ${sourceFiles.map((f) => `<span class="source-chip ${f.status === 'FAILED' ? 'missing' : ''}"
             title="${f.category === 'TEXT' ? '文字稿' : '录音'}">${esc(f.fileName || '')}</span>`).join('')}
         </div>
-        ${missing.length ? `<div class="missing-hint">以下文件解析失败，未纳入本次纪要：${missing.map((f) => esc(f.fileName || '')).join('、')}</div>` : ''}
+        ${missing.length ? `<div class="missing-hint">以下文件整理失败，未纳入本次纪要：${missing.map((f) => esc(f.fileName || '')).join('、')}</div>` : ''}
       </div>` : '';
     const conflictBlock = conflicts.length ? `
       <div class="minutes-block conflict-block">
@@ -1004,7 +1069,7 @@
   function renderMinutes(minutes, versions = []) {
     if (!minutes) {
       return `<div class="card"><div class="card-head"><h3>会议纪要</h3></div>
-        <div class="empty">还没有纪要。可以点“手动写纪要”走传统流程，或点“AI 生成纪要”出草稿。</div></div>`;
+        <div class="empty">还没有纪要。可以点“手动写纪要”走传统流程，或点“一键整理纪要”出草稿。</div></div>`;
     }
     const editable = minutes.confirmStatus !== 'PUBLISHED';
     const canEdit = canEditMinutes(state.meeting, minutes);
@@ -1015,7 +1080,7 @@
         <div class="version-title">版本记录 <span class="muted">共 ${versions.length} 个版本</span></div>
         <div class="version-list">
           ${versions.map((v) => `<button class="version-item ${v.id === minutes.id ? 'current' : ''}" data-act="view-minutes" data-id="${v.id}">
-            <span><b>v${v.version}</b> ${v.source === 'AI' ? 'AI 生成' : '手动'} · ${v.confirmStatus === 'PUBLISHED' ? '已发布' : '草稿'}</span>
+            <span><b>v${v.version}</b> ${v.source === 'AI' ? '助理整理' : '手动'} · ${v.confirmStatus === 'PUBLISHED' ? '已发布' : '草稿'}</span>
             <span class="version-time">${fmt(v.publishedAt || v.createdAt)}</span>
           </button>`).join('')}
         </div>
@@ -1026,8 +1091,8 @@
         <div class="card-head">
           <h3>会议纪要 <span class="muted">v${minutes.version}</span></h3>
           <div>
-            ${minutes.source === 'AI' ? '<span class="pill purple">AI 生成</span>' : '<span class="pill gray">手动</span>'}
-            ${minutes.batchTaskNo ? '<span class="pill blue">批量生成</span>' : ''}
+            ${minutes.source === 'AI' ? '<span class="pill purple">助理整理</span>' : '<span class="pill gray">手动</span>'}
+            ${minutes.batchTaskNo ? '<span class="pill blue">批量整理</span>' : ''}
             ${minutes.confirmStatus === 'PUBLISHED' ? '<span class="pill green">已发布</span>' : '<span class="pill amber">草稿待确认</span>'}
           </div>
         </div>
@@ -1095,13 +1160,13 @@
         <td>${t.assigneeName ? esc(t.assigneeName) : '<span class="pill amber">待指派</span>'}</td>
         <td>${fmt(t.dueTime)}</td>
         <td>${priorityText(t.priority)}</td>
-        <td>${t.source === 'AI' ? `<span class="pill purple">AI</span> <span class="confidence">${t.confidence !== null && t.confidence !== undefined ? t.confidence : ''}</span>` : '<span class="pill gray">手动</span>'}</td>
+        <td>${t.source === 'AI' ? `<span class="pill purple">助理</span> <span class="confidence">${t.confidence !== null && t.confidence !== undefined ? t.confidence : ''}</span>` : '<span class="pill gray">手动</span>'}</td>
         <td>${todoStatusPill(t)}</td>
         <td><span class="muted">去待办中心处理</span></td>
       </tr>`).join('');
 
     if (!draftHtml && !dispatched.length) {
-      return `<div class="card"><div class="card-head"><h3>待办</h3></div><div class="empty">还没有待办，AI 生成或手动创建后出现在这里。</div></div>`;
+      return `<div class="card"><div class="card-head"><h3>待办</h3></div><div class="empty">还没有待办，助理整理或手动创建后出现在这里。</div></div>`;
     }
 
     return draftHtml + (dispatched.length ? `
@@ -1232,7 +1297,7 @@
         trackTask(t, state.meeting && Number(state.meeting.id) === Number(id) ? state.meeting.title : '');
       } else if (t.status === 'FAILED') {
         showAiProgress(t.progress || 0, t.stage || 'FAILED',
-          '上次生成失败：' + (t.errorMsg || '未知原因') + '；可用「重新生成纪要」重试，或改为手动写纪要');
+          '上次整理失败：' + (t.errorMsg || '未知原因') + '；可用「重新整理」重试，或改为手动写纪要');
       }
     } catch (e) {
       /* 恢复失败不影响页面 */
@@ -1352,12 +1417,12 @@
     if (previous === t.status) return;
     if (t.status === 'SUCCESS') {
       toast(t.batchTotal > 0
-        ? '「' + taskTitle(t) + '」批量生成完成'
-        : '「' + taskTitle(t) + '」解析完成');
+        ? '「' + taskTitle(t) + '」批量整理完成'
+        : '「' + taskTitle(t) + '」整理完成');
     } else if (t.status === 'PARTIAL_SUCCESS') {
-      toast('「' + taskTitle(t) + '」部分完成：' + (t.batchFailed || 0) + ' 个文件失败，已生成草稿');
+      toast('「' + taskTitle(t) + '」部分完成：' + (t.batchFailed || 0) + ' 个文件失败，已整理出草稿');
     } else if (t.status === 'FAILED') {
-      toast('「' + taskTitle(t) + '」解析失败：' + String(t.errorMsg || '未知错误').slice(0, 80), 'err');
+      toast('「' + taskTitle(t) + '」整理失败：' + String(t.errorMsg || '未知错误').slice(0, 80), 'err');
     }
     if (isCurrentMeeting(t.meetingId)) refreshCurrentMeeting(t.meetingId);
     scheduleTaskDismiss(t);
@@ -1474,15 +1539,15 @@
       } else if (t.status === 'SUCCESS') {
         meta = t.batchTotal > 0
           ? '批量完成 ' + t.batchSucceeded + '/' + t.batchTotal + ' 个文件，点击查看结果'
-          : '解析完成，点击查看结果';
+          : '整理完成，点击查看草稿';
       } else if (partial) {
         meta = '部分完成 ' + t.batchSucceeded + '/' + t.batchTotal + '，' + t.batchFailed + ' 个文件失败';
       } else {
-        meta = '解析失败';
+        meta = '整理失败';
       }
       return `<div class="task-card ${cls}" data-act="task-open" data-task="${esc(t.taskNo)}" title="点击查看任务所属会议">
         <div class="task-head">
-          <span class="task-dot"></span>
+          <span class="task-wave"><i></i><i></i><i></i></span>
           <b>${esc(taskTitle(t))}</b>
           ${running ? '' : `<button class="task-close" data-act="task-dismiss" data-task="${esc(t.taskNo)}" title="关闭">×</button>`}
         </div>
@@ -1771,10 +1836,10 @@
         <div class="field editor-summary-field">
           <div class="editor-summary-head">
             <label>会议摘要 <span id="mSummaryCount" class="muted">${summary.length}/2000</span></label>
-            <button type="button" class="btn sm ghost ai-extract-btn" id="aiExtract" title="根据当前摘要生成议题、决策和待办，不会直接保存">AI 识别议题/决策/待办</button>
+            <button type="button" class="btn sm ghost ai-extract-btn" id="aiExtract" title="根据当前摘要生成议题、决策和待办，不会直接保存">识别议题/决策/待办</button>
           </div>
           <textarea id="mSummary" maxlength="2000" placeholder="用 1–3 句话写清会议结论、范围和后续动作">${esc(summary)}</textarea>
-          <div class="editor-summary-tip">先写摘要，再点「AI 识别」；生成结果会填入下方，仍可手动修改。</div>
+          <div class="editor-summary-tip">先写摘要，再点「识别」；生成结果会填入下方，仍可手动修改。</div>
         </div>
 
         <div class="editor-section">
@@ -1879,12 +1944,12 @@
             || $$('select, input', row).some((el) => el.value)
           )
         );
-        if (hasContent && !window.confirm('AI 识别会替换已有内容的议题/决策/待办，继续吗？')) {
+        if (hasContent && !window.confirm('识别会替换已有内容的议题/决策/待办，继续吗？')) {
           return;
         }
         const originalText = aiBtn.textContent;
         aiBtn.disabled = true;
-        aiBtn.textContent = 'AI 识别中…';
+        aiBtn.textContent = '识别中…';
         try {
           const result = await api('/api/minutes/ai/extract?userId=' + user.id, {
             method: 'POST',
@@ -1910,7 +1975,7 @@
           if (topics.length) parts.push(topics.length + ' 条议题');
           if (decisions.length) parts.push(decisions.length + ' 条决策');
           if (todos.length) parts.push(todos.length + ' 条待办');
-          toast('AI 已识别 ' + parts.join('、') + '，请核对后保存');
+          toast('已识别 ' + parts.join('、') + '，请核对后保存');
         } catch (e) {
           toast(e.message, 'err');
         } finally {
@@ -1972,7 +2037,7 @@
     try {
       const m = await api('/api/minutes/' + id);
       const body = `<div class="minutes-view-meta">
-        <span>v${m.version} · ${m.source === 'AI' ? 'AI 生成' : '手动'}</span>
+        <span>v${m.version} · ${m.source === 'AI' ? '助理整理' : '手动'}</span>
         <span>${m.confirmStatus === 'PUBLISHED' ? '已发布' : '草稿'}</span>
       </div>${minutesContentHtml(m)}`;
       modal('纪要详情 v' + m.version, body, async () => {}, '关闭', true);
@@ -2085,11 +2150,11 @@
   async function openBatchConfirm(todos) {
     const drafts = (todos || []).filter((t) => t.dispatchStatus === 'DRAFT' && t.status !== 'CANCELLED');
     if (!drafts.length) {
-      toast('没有待确认的 AI 待办');
+      toast('没有待确认的助理待办');
       return;
     }
     const selectable = drafts.filter((t) => t.assigneeId);
-    modal('确认派发 AI 待办', `
+    modal('确认派发助理待办', `
       <div class="batch-list">
         ${drafts.map((t) => `
           <label class="batch-row${t.assigneeId ? '' : ' disabled'}">
@@ -2098,7 +2163,7 @@
             <span class="batch-meta">${t.assigneeName ? esc(t.assigneeName) : '待指派'} · ${fmt(t.dueTime)}</span>
           </label>`).join('')}
       </div>
-      <div class="hint-line">默认按 AI 建议负责人和截止时间派发；没有负责人的条目需要先单独指派。确认后统一发站内信。</div>
+      <div class="hint-line">默认按助理建议的负责人和截止时间派发；没有负责人的条目需要先单独指派。确认后统一发站内信。</div>
     `, async () => {
       const forms = [];
       $$('#modalRoot [data-batch-id]').forEach((cb) => {
@@ -2330,7 +2395,7 @@
 
     $('#view').innerHTML = `
       <div class="page-head">
-        <div><h2>组织架构</h2><p class="muted">部门树 + 员工，AI 人名对齐的白名单就来自这里</p></div>
+        <div><h2>组织架构</h2><p class="muted">部门树 + 员工，助理识别人名的白名单就来自这里</p></div>
         <div class="head-actions">
           <button class="btn" data-act="add-dept">+ 新增部门</button>
           <button class="btn primary" data-act="add-user">+ 新增员工</button>

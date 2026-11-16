@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#0c1424">
+  <meta name="theme-color" content="#f5f5f7">
   <meta name="description" content="会议智记：企业级智能会议纪要与待办生成系统">
   <title>会议智记 · 工作台</title>
-  <link rel="stylesheet" href="/app.css?v=20261115a">
+  <link rel="stylesheet" href="/app.css?v=20261116b">
 </head>
 <body>
 <div class="shell">
   <aside class="sidebar">
     <div class="brand">
-      <div class="mark">M</div>
+      <img class="mark" src="/brand.svg" alt="">
       <div>
         <div class="name">会议智记</div>
-        <div class="sub">Meeting AI Workspace</div>
+        <div class="sub">MINUTES · WORKSPACE</div>
       </div>
     </div>
 
@@ -28,15 +28,35 @@
     </div>
 
     <nav class="nav" aria-label="主导航">
-      <button type="button" class="nav-item active" data-view="home"><span>工作台</span></button>
-      <button type="button" class="nav-item" data-view="meetings"><span>会议管理</span></button>
-      <button type="button" class="nav-item" data-view="todos"><span>待办中心</span></button>
-      <button type="button" class="nav-item" data-view="org"><span>组织架构</span></button>
-      <button type="button" class="nav-item" data-view="notify"><span>消息中心</span><span class="dot" id="navDot"></span></button>
+      <button type="button" class="nav-item active" data-view="home">
+        <span class="idx">01</span>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.2"/></svg>
+        <span>工作台</span>
+      </button>
+      <button type="button" class="nav-item" data-view="meetings">
+        <span class="idx">02</span>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3"/></svg>
+        <span>会议管理</span>
+      </button>
+      <button type="button" class="nav-item" data-view="todos">
+        <span class="idx">03</span>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M5.5 8.2l1.8 1.8 3.4-3.6"/></svg>
+        <span>待办中心</span>
+      </button>
+      <button type="button" class="nav-item" data-view="org">
+        <span class="idx">04</span>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5.5" r="2.2"/><path d="M2.5 13c0-2 1.6-3.2 3.5-3.2S9.5 11 9.5 13"/><path d="M10.5 4.2a2 2 0 0 1 0 3.9M11.5 9.9c1.4.3 2.3 1.4 2.3 3.1"/></svg>
+        <span>组织架构</span>
+      </button>
+      <button type="button" class="nav-item" data-view="notify">
+        <span class="idx">05</span>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7a4 4 0 0 1 8 0c0 3 1 4 1 4H3s1-1 1-4z"/><path d="M6.5 13a1.6 1.6 0 0 0 3 0"/></svg>
+        <span>消息中心</span><span class="dot" id="navDot"></span>
+      </button>
     </nav>
 
     <div class="footer">
-      <div class="ai-status"><span class="pulse"></span><span>本地 AI 已连接</span></div>
+      <div class="ai-status"><span class="pulse"></span><span>会议助理 · 在线</span></div>
       <button type="button" class="btn logout" id="logoutBtn">退出登录</button>
     </div>
   </aside>
@@ -50,6 +70,6 @@
 <div id="modalRoot"></div>
 <div id="toastRoot"></div>
 
-<script src="/app.js?v=20261115a"></script>
+<script src="/app.js?v=20261116b"></script>
 </body>
 </html>
