@@ -52,6 +52,11 @@
     filterDept: null,
     todoTab: null,
     todoSummary: {},
+    todoView: localStorage.getItem('todoView') === 'list' ? 'list' : 'board',
+    selectedTodoId: null,
+    todoKeyword: '',
+    todoMeeting: null,
+    todoKeyHandler: null,
     meetingFilter: { status: '', keyword: '' },
     meetingFiles: [],
     fileFilter: { category: '', keyword: '' },
@@ -81,6 +86,45 @@
   function pill(map, key) {
     const v = map[key] || [key || '—', 'gray'];
     return `<span class="pill ${v[1]}">${esc(v[0])}</span>`;
+  }
+
+  /* ---------- 文档版式辅助 ---------- */
+  const ISSUE_NO = '第 23 期';
+  const STAMP_TONE = {
+    PUBLISHED: 'seal', ONGOING: 'ink', DRAFT: 'dashed',
+    MINUTES_PENDING: 'dashed', FINISHED: 'ink', CANCELLED: 'muted'
+  };
+
+  function docHead(left, right) {
+    return `<div class="doc-head"><span class="doc-issue">${esc(left)}</span><span class="doc-date">${esc(right)}</span></div>`;
+  }
+
+  function docFoot(page = 1) {
+    return `<div class="doc-foot"><span>会议智记 · 内部材料</span><span>— ${page} —</span><span>${ISSUE_NO}</span></div>`;
+  }
+
+  function docTitleRow(title, sub, stampHtml = '') {
+    return `<div class="doc-title-row"><div><h2 class="doc-title">${title}</h2>${sub ? `<p class="doc-sub">${sub}</p>` : ''}</div>${stampHtml}</div>`;
+  }
+
+  function docMeta(items) {
+    return `<div class="doc-meta">${items.map(([k, v]) => `<span><b>${esc(k)}</b>${v}</span>`).join('')}</div>`;
+  }
+
+  function docSection(no, title, body) {
+    return `<section class="doc-section">
+      <h3 class="doc-section-title"><em>${no}</em>${esc(title)}<span class="doc-rule"></span></h3>
+      <div class="doc-section-body">${body}</div>
+    </section>`;
+  }
+
+  function stamp(text, tone = 'ink', extra = '') {
+    return `<span class="stamp stamp-${tone}${extra ? ' ' + extra : ''}">${esc(text)}</span>`;
+  }
+
+  function meetingStamp(status) {
+    const v = MEETING_STATUS[status] || [status || '—', 'gray'];
+    return stamp(v[0], STAMP_TONE[status] || 'muted');
   }
 
   function priorityText(p) {
@@ -377,7 +421,7 @@
             <div class="sub">${esc(meetingTimeRange(m))}</div>
           </div>
           <div class="tl-side">
-            ${pill(MEETING_STATUS, m.status)}
+            ${meetingStamp(m.status)}
             ${na ? `<span class="next-hint">${esc(na.label)}</span>` : ''}
           </div>
         </div>`;
@@ -432,44 +476,47 @@
               <div class="content">${esc(m.title)}</div>
               <div class="sub">${esc(meetingTimeRange(m))}</div>
             </div>
-            <div class="tl-side">${pill(MEETING_STATUS, m.status)}</div>
+            <div class="tl-side">${meetingStamp(m.status)}</div>
           </div>`).join('')}
       </div>` : '';
 
     const overdue = Number(summary.overdue || 0);
+    const todayLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(now);
 
     $('#view').innerHTML = `
-      <div class="page-head home-head">
-        <div>
-          <div class="eyebrow">${esc(dateLabel)}</div>
-          <h2>${greeting}，${esc(user.name)}</h2>
-          <p class="muted">今天有 ${todays.length} 场会议 · ${myTodos.length} 件待办需要处理</p>
+      <div class="doc">
+        ${docHead('MEETING MINUTES / 工作台', `${todayLabel} · ${ISSUE_NO}`)}
+        <div class="doc-title-row">
+          <div>
+            <h2 class="doc-title">${greeting}，${esc(user.name)}</h2>
+            <p class="doc-sub">今天有 ${todays.length} 场会议 · ${myTodos.length} 件待办需要处理</p>
+          </div>
+          <div class="stamp stamp-seal stamp-lg">今日<br>纪要</div>
         </div>
-        <div class="head-actions"><button class="btn primary" data-act="new-meeting">+ 新建会议</button></div>
-      </div>
-      <div class="home-overview">
-        <span class="ov"><b>${todays.length}</b> 今日会议</span>
-        <span class="ov"><b>${myTodos.length}</b> 待我处理</span>
-        <span class="ov${overdue > 0 ? ' is-danger' : ''}"><b>${overdue}</b> 已逾期</span>
-      </div>
-      <div class="card home-card timeline-card">
-        <div class="card-head"><h3>今日会议</h3><button class="btn sm ghost" data-act="back-meetings">全部会议</button></div>
-        <div class="timeline">${timelineHtml}</div>
-        ${upcomingHtml}
-      </div>
-      <div class="home-grid">
-        <div class="card home-card">
-          <div class="card-head"><h3>待我处理</h3><button class="btn sm ghost" data-act="go-todos">去待办中心</button></div>
-          ${todoRows || '<div class="empty">没有待处理的任务</div>'}
+        <div class="doc-meta">
+          <span><b>今日会议</b>${todays.length}</span>
+          <span><b>待我处理</b>${myTodos.length}</span>
+          <span><b>已逾期</b>${overdue}</span>
         </div>
-        <div class="card home-card">
-          <div class="card-head"><h3>我发起的待确认</h3><span class="muted">${drafts.length} 条</span></div>
-          ${draftRows || '<div class="empty">没有待确认的草稿</div>'}
+        <div class="doc-layout">
+          <div class="doc-body">
+            ${docSection('壹', '今日议程', `<div class="timeline">${timelineHtml}</div>${upcomingHtml}`)}
+            ${docSection('贰', '待我处理', todoRows || '<div class="empty">没有待处理的任务</div>')}
+            ${docSection('叁', '我发起的待确认', draftRows || '<div class="empty">没有待确认的草稿</div>')}
+            ${docSection('肆', '接下来', meetingRows || '<div class="empty">没有需要推进的会议</div>')}
+          </div>
+          <aside class="doc-margin">
+            <h4>助理批注</h4>
+            <div class="margin-note"><b>01</b>今日 ${todays.length} 场会议，${myTodos.length} 件待办待处理。</div>
+            <div class="margin-note"><b>02</b>${overdue > 0 ? `有 ${overdue} 件已逾期，建议优先处理。` : '暂无逾期，节奏正常。'}</div>
+            <div class="margin-note"><b>03</b>纪要发布与待办派发都需人工确认，助理只产草稿。</div>
+            <div class="margin-actions">
+              <button class="btn primary" data-act="new-meeting">+ 新建会议</button>
+              <button class="btn ghost" data-act="go-todos">去待办中心</button>
+            </div>
+          </aside>
         </div>
-      </div>
-      <div class="card home-card">
-        <div class="card-head"><h3>接下来</h3><button class="btn sm ghost" data-act="back-meetings">全部会议</button></div>
-        ${meetingRows || '<div class="empty">没有需要推进的会议</div>'}
+        ${docFoot(1)}
       </div>`;
   }
 
@@ -500,18 +547,19 @@
       .join('');
 
     $('#view').innerHTML = `
-      <div class="page-head">
-        <div><h2>会议管理</h2><p class="muted">共 ${data.total} 场会议</p></div>
-        <div><button class="btn primary" data-act="new-meeting">+ 新建会议</button></div>
-      </div>
-      <div class="filter-bar">
-        <div class="chips">${chips}</div>
-        <input id="mSearch" class="search-input" placeholder="搜索会议标题，回车确认" value="${esc(state.meetingFilter.keyword)}">
-      </div>
-      <div class="card table-card">
-        ${rows ? `<table>
-          <thead><tr><th>会议</th><th>发起人</th><th>参会人</th><th>状态</th><th>转写</th></tr></thead>
-          <tbody>${rows}</tbody></table>` : '<div class="empty">没有符合条件的会议，调整筛选或新建一场</div>'}
+      <div class="doc">
+        ${docHead('MEETING CATALOGUE / 会议目录', `${data.total} 场 · ${ISSUE_NO}`)}
+        ${docTitleRow('会议目录', '按时间排列；点击任意一行进入会议记录', `<button class="btn primary" data-act="new-meeting">+ 新建会议</button>`)}
+        <div class="filter-bar">
+          <div class="chips">${chips}</div>
+          <input id="mSearch" class="search-input" placeholder="搜索会议标题，回车确认" value="${esc(state.meetingFilter.keyword)}">
+        </div>
+        <div class="card table-card ledger">
+          ${rows ? `<table>
+            <thead><tr><th>会议</th><th>发起人</th><th>参会人</th><th>状态</th><th>转写</th></tr></thead>
+            <tbody>${rows}</tbody></table>` : '<div class="empty">没有符合条件的会议，调整筛选或新建一场</div>'}
+        </div>
+        ${docFoot(2)}
       </div>`;
 
     const search = $('#mSearch');
@@ -874,53 +922,64 @@
     const main = nextAction(m, minutes);
 
     $('#view').innerHTML = `
-      <div class="page-head">
-        <div>
-          <div class="detail-head">
-            <h2>${esc(m.title)}</h2>${pill(MEETING_STATUS, m.status)}
+      <div class="doc">
+        ${docHead(`MEETING RECORD / MT-${String(m.id).padStart(4, '0')}`, `${esc(m.deptName || '内部会议')} · ${ISSUE_NO}`)}
+        <div class="doc-title-row">
+          <div>
+            <h2 class="doc-title">${esc(m.title)}</h2>
+            <p class="doc-sub">${esc(m.deptName || '—')} · 发起人 ${esc(m.organizerName || '—')}</p>
           </div>
-          <p class="muted">${esc(m.deptName || '—')} · 发起人 ${esc(m.organizerName || '—')}</p>
-        </div>
-        <div><button class="btn ghost" data-act="back-meetings">← 返回列表</button></div>
-      </div>
-
-      ${main ? `<div class="status-banner">
-        <div><b>下一步：${esc(main.label)}</b><span>${esc(main.hint)}</span></div>
-      </div>` : ''}
-
-      <div class="card">
-        <div class="card-head">
-          <h3>会议信息</h3>
-          ${canEditMeeting(m) ? `<button class="btn sm ghost" data-act="edit-meeting" data-id="${m.id}">编辑信息</button>` : ''}
-        </div>
-        <div class="meta-grid">
-          <div class="meta-item"><div class="k">开始时间</div><div class="v">${fmt(m.startTime)}</div></div>
-          <div class="meta-item"><div class="k">结束时间</div><div class="v">${esc(meetingEndText(m))}</div>
-            ${meetingDurationText(m) ? `<div class="muted meta-sub">${esc(meetingDurationText(m))}</div>` : ''}
+          <div class="doc-title-side">
+            ${meetingStamp(m.status)}
+            <button class="btn ghost" data-act="back-meetings">← 返回目录</button>
           </div>
-          <div class="meta-item"><div class="k">会议地点</div><div class="v">${esc(m.location || '—')}</div></div>
-          <div class="meta-item"><div class="k">录音文件</div><div class="v">${esc(m.audioName || '未上传')}</div></div>
         </div>
-        <div class="actionbar">
-          ${actions}
+        <div class="doc-meta">
+          <span><b>开始</b>${fmt(m.startTime)}</span>
+          <span><b>结束</b>${esc(meetingEndText(m))}</span>
+          <span><b>地点</b>${esc(m.location || '—')}</span>
         </div>
-        <div class="ai-progress" id="aiProgress" style="display:none">
-          <div class="row"><b id="aiStageText">排队中</b><span id="aiPercent">0%</span></div>
-          <div class="bar"><i id="aiBar"></i></div>
-          <div class="ai-stage" id="aiHint">正在准备…</div>
+        <div class="doc-layout">
+          <div class="doc-body">
+            ${docSection('壹', '会议信息', `
+              <div class="meta-grid">
+                <div class="meta-item"><div class="k">开始时间</div><div class="v">${fmt(m.startTime)}</div></div>
+                <div class="meta-item"><div class="k">结束时间</div><div class="v">${esc(meetingEndText(m))}</div>
+                  ${meetingDurationText(m) ? `<div class="muted meta-sub">${esc(meetingDurationText(m))}</div>` : ''}
+                </div>
+                <div class="meta-item"><div class="k">会议地点</div><div class="v">${esc(m.location || '—')}</div></div>
+                <div class="meta-item"><div class="k">录音文件</div><div class="v">${esc(m.audioName || '未上传')}</div></div>
+              </div>
+              <div class="actionbar">${actions}</div>
+              <div class="ai-progress" id="aiProgress" style="display:none">
+                <div class="row"><b id="aiStageText">排队中</b><span id="aiPercent">0%</span></div>
+                <div class="bar"><i id="aiBar"></i></div>
+                <div class="ai-stage" id="aiHint">正在准备…</div>
+              </div>`)}
+            ${docSection('贰', '会议文件', renderFilesCard(m, files))}
+            ${docSection('叁', '会议纪要', minutesHtml)}
+            ${docSection('肆', '待办', todoHtml)}
+            ${docSection('附录', '转写全文', `
+              <details class="transcript-card">
+                <summary class="card-head"><h3>转写全文</h3><span class="muted">${m.hasTranscript ? '来源：' + (m.audioName ? 'ASR' : '手工录入') : '点击展开'}</span></summary>
+                ${m.hasTranscript
+                  ? '<pre class="transcript" id="transcriptBox">加载中…</pre>'
+                  : '<div class="empty">还没有转写文本。上传录音后自动整理，或直接上传 txt 文字稿。</div>'}
+              </details>`)}
+          </div>
+          <aside class="doc-margin">
+            <h4>下一步</h4>
+            ${main ? `<div class="margin-note"><b>ACTION</b>${esc(main.label)}<br><span class="muted">${esc(main.hint)}</span></div>`
+              : '<div class="margin-note"><b>—</b>当前没有需要你处理的动作。</div>'}
+            <div class="margin-note"><b>NOTE</b>AI 只产草稿；发布纪要与派发待办都需要人工确认。</div>
+            <div class="margin-actions">
+              ${canEditMeeting(m) ? `<button class="btn" data-act="edit-meeting" data-id="${m.id}">编辑会议信息</button>` : ''}
+              <button class="btn ghost" data-act="back-meetings">返回会议目录</button>
+            </div>
+          </aside>
         </div>
-      </div>
-
-      ${renderFilesCard(m, files)}
-      ${minutesHtml}
-      ${todoHtml}
-
-      <details class="card transcript-card">
-        <summary class="card-head"><h3>转写全文</h3><span class="muted">${m.hasTranscript ? '来源：' + (m.audioName ? 'ASR' : '手工录入') : '点击展开'}</span></summary>
-        ${m.hasTranscript
-          ? '<pre class="transcript" id="transcriptBox">加载中…</pre>'
-          : '<div class="empty">还没有转写文本。上传录音后自动整理，或直接上传 txt 文字稿。</div>'}
-      </details>`;
+        ${docFoot(3)}
+      </div>`;
 
     const fileSearch = $('#fileSearch');
     if (fileSearch) {
@@ -2073,7 +2132,7 @@
     });
   }
 
-  async function openDispatchModal(todoId) {
+  async function openDispatchModal(todoId, presetAssigneeId) {
     let t;
     try {
       t = await api('/api/todo/' + todoId);
@@ -2087,7 +2146,7 @@
         <div class="content">${esc(t.content)}</div>
         ${t.sourceQuote ? `<div class="sub">依据：${esc(t.sourceQuote.slice(0, 80))}</div>` : ''}
       </div>
-      <div class="field"><label>负责人</label><select id="dUser">${userOptions(t.assigneeId)}</select></div>
+      <div class="field"><label>负责人</label><select id="dUser">${userOptions(presetAssigneeId || t.assigneeId)}</select></div>
       <div class="field"><label>截止时间</label><input id="dDue" type="datetime-local" value="${dueVal}"></div>
       <div class="quick-dates">
         <button type="button" class="chip" data-quick="today">今天 18:00</button>
@@ -2105,7 +2164,7 @@
         body: { assigneeId: Number(assigneeId), dueTime: dt($('#dDue').value) }
       });
       toast('已派发并通知：' + name);
-      await refreshTodoView();
+      await afterTodoDispatched(todoId);
     }, '确认派发并通知');
     bindQuickDates();
   }
@@ -2325,19 +2384,6 @@
     const records = state.todoTab === 'mine'
       ? (data.records || []).filter((t) => !['DONE', 'CANCELLED'].includes(t.status))
       : (data.records || []);
-    const rows = records.map((t) => `
-      <tr>
-        <td>
-          <div class="content">${esc(t.content)}</div>
-          ${t.meetingTitle ? `<div class="sub">${esc(t.meetingTitle)}</div>` : ''}
-        </td>
-        <td>${t.assigneeName ? esc(t.assigneeName) : '<span class="pill amber">待指派</span>'}</td>
-        <td>${fmt(t.dueTime)}</td>
-        <td>${priorityText(t.priority)}</td>
-        <td>${t.source === 'AI' ? '<span class="pill purple">AI</span>' : '<span class="pill gray">手动</span>'}</td>
-        <td>${todoStatusPill(t)}</td>
-        <td>${todoActions(t)}</td>
-      </tr>`).join('');
 
     const tabs = [
       {
@@ -2358,20 +2404,294 @@
       all: '还没有待办。'
     }[state.todoTab] || '当前页签没有待办。';
 
-    $('#view').innerHTML = `
-      <div class="page-head">
-        <div><h2>待办中心</h2><p class="muted">先确认再派发；接单、开始、完成只有负责人本人能操作</p></div>
-        <div class="head-actions">
-          <button class="btn" data-act="create-todo">+ 新建待办</button>
-          <button class="btn ghost" data-act="scan-overdue">扫描逾期待办</button>
+    // 会议文件夹
+    const folderMap = new Map();
+    records.forEach((t) => {
+      if (!t.meetingId) return;
+      const key = String(t.meetingId);
+      const item = folderMap.get(key) || { id: t.meetingId, title: t.meetingTitle || '未命名会议', count: 0 };
+      item.count += 1;
+      folderMap.set(key, item);
+    });
+    const foldersHtml = Array.from(folderMap.values()).map((f) => `
+      <button class="folder-item${state.todoMeeting === Number(f.id) ? ' active' : ''}" data-act="todo-folder" data-meeting="${f.id}">
+        <span>${esc(f.title)}</span><em>${f.count}</em>
+      </button>`).join('');
+
+    // 便签
+    const noteHtml = records.map((t) => {
+      const draggable = t.dispatchStatus === 'DRAFT' && canConfirmDraft(t);
+      const tone = t.status === 'DONE' ? 'tone-green'
+        : (t.status === 'OVERDUE' ? 'tone-rose'
+          : (t.source === 'AI' ? 'tone-blue' : 'tone-yellow'));
+      const meta = [
+        t.meetingTitle ? esc(t.meetingTitle) : '',
+        t.assigneeName ? esc(t.assigneeName) : '待指派',
+        t.priority === 'HIGH' ? '高优先级' : ''
+      ].filter(Boolean).join(' · ');
+      return `<article class="stick-note ${tone}${t.status === 'DONE' ? ' is-done' : ''}"
+        data-note-id="${t.id}" data-meeting-id="${t.meetingId || ''}"
+        data-search="${esc((t.content + ' ' + (t.meetingTitle || '') + ' ' + (t.assigneeName || '')).toLowerCase())}"
+        draggable="${draggable}" tabindex="0"
+        aria-label="${esc(t.content)}，${draggable ? '可拖到右侧派发' : '按查看'}"
+        title="${draggable ? '拖到右侧同事完成派发' : ''}">
+        <span class="note-tape" aria-hidden="true"></span>
+        <div class="note-top">
+          <span class="note-mark">${t.source === 'AI' ? '助理整理' : '手写'}</span>
+          <span class="note-due">${fmt(t.dueTime)}</span>
         </div>
-      </div>
-      <div class="tabs">${tabsHtml}</div>
-      <div class="card table-card">
-        ${rows ? `<table><thead><tr><th>内容</th><th>负责人</th><th>截止</th><th>优先级</th><th>来源</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`
-          : `<div class="empty">${emptyText}</div>`}
-      </div>
-      <div class="hint-line">派发、接单、完成都会写操作审计；改派/取消限管理员、创建人或派发人，接单/完成只有负责人本人能操作。</div>`;
+        <h4 class="note-title">${esc(t.content)}</h4>
+        <div class="note-meta">${meta}</div>
+        <div class="note-actions">${todoActions(t)}</div>
+      </article>`;
+    }).join('');
+
+    // 人员卡槽
+    const people = (state.users || []).filter((u) => u.status !== 0);
+    const peopleHtml = people.map((u) => {
+      const count = records.filter((t) => Number(t.assigneeId) === Number(u.id) && t.status !== 'DONE').length;
+      return `<div class="person-slot" data-person-id="${u.id}" tabindex="0" role="button"
+        aria-label="派发给 ${esc(u.name)}">
+        <span class="person-ava">${esc((u.name || '?').slice(0, 1))}</span>
+        <span class="person-info"><b>${esc(u.name)}</b><small>${esc(u.deptName || '—')} · ${count} 张</small></span>
+        <span class="person-drop">放下</span>
+      </div>`;
+    }).join('');
+
+    // 列表视图
+    const rows = records.map((t) => `
+      <tr>
+        <td>
+          <div class="content">${esc(t.content)}</div>
+          ${t.meetingTitle ? `<div class="sub">${esc(t.meetingTitle)}</div>` : ''}
+        </td>
+        <td>${t.assigneeName ? esc(t.assigneeName) : '<span class="pill amber">待指派</span>'}</td>
+        <td>${fmt(t.dueTime)}</td>
+        <td>${priorityText(t.priority)}</td>
+        <td>${t.source === 'AI' ? '<span class="pill purple">助理</span>' : '<span class="pill gray">手动</span>'}</td>
+        <td>${todoStatusPill(t)}</td>
+        <td>${todoActions(t)}</td>
+      </tr>`).join('');
+
+    const boardHtml = `
+      <div class="todo-board">
+        <aside class="board-folders">
+          <h4>会议文件夹</h4>
+          <button class="folder-item${!state.todoMeeting ? ' active' : ''}" data-act="todo-folder" data-meeting="0">
+            <span>全部会议</span><em>${records.length}</em>
+          </button>
+          ${foldersHtml || '<div class="folder-empty">暂无可归属的会议</div>'}
+        </aside>
+        <div class="board-main">
+          <div class="board-hint">拖一张便签到右侧同事，确认负责人与截止时间后完成派发；也可点击便签后点人员。</div>
+          <div class="notes-grid" id="notesGrid">${noteHtml || `<div class="empty">${emptyText}</div>`}</div>
+        </div>
+        <aside class="board-people">
+          <h4>拖到这里派发</h4>
+          ${peopleHtml}
+          <div class="board-note">只有“我发起的”草稿可以拖拽；其他便签只读。键盘：J/K 选择，D 派发。</div>
+        </aside>
+      </div>`;
+
+    const listHtml = `<div class="card table-card ledger">
+      ${rows ? `<table><thead><tr><th>内容</th><th>负责人</th><th>截止</th><th>优先级</th><th>来源</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`
+        : `<div class="empty">${emptyText}</div>`}
+    </div>`;
+
+    $('#view').innerHTML = `
+      <div class="doc">
+        ${docHead('TODO NOTES / 待办便签', `${new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())} · ${ISSUE_NO}`)}
+        ${docTitleRow('待办便签', '拖拽派发，确认后通知负责人；列表视图保留批量操作', stamp(String(records.length) + ' 张', 'dashed'))}
+        <div class="todo-toolbar">
+          <div class="tabs">${tabsHtml}</div>
+          <div class="todo-tools">
+            <input id="todoSearch" class="search-input" placeholder="搜索内容、会议或负责人" value="${esc(state.todoKeyword)}">
+            <div class="view-toggle">
+              <button class="${state.todoView === 'board' ? 'on' : ''}" data-act="todo-view" data-view="board">便签</button>
+              <button class="${state.todoView === 'list' ? 'on' : ''}" data-act="todo-view" data-view="list">列表</button>
+            </div>
+            <button class="btn" data-act="create-todo">+ 新建待办</button>
+          </div>
+        </div>
+        ${state.todoView === 'board' ? boardHtml : listHtml}
+        ${docFoot(4)}
+      </div>`;
+
+    bindTodoBoard();
+    const search = $('#todoSearch');
+    if (search) {
+      let timer = null;
+      search.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          state.todoKeyword = search.value.trim();
+          applyTodoFilter();
+        }, 200);
+      });
+    }
+  }
+
+  /* ---------- 便签墙交互 ---------- */
+
+  function applyTodoFilter() {
+    const key = (state.todoKeyword || '').toLowerCase();
+    $$('#notesGrid .stick-note').forEach((note) => {
+      const hitKey = !key || (note.dataset.search || '').includes(key);
+      const hitMeeting = !state.todoMeeting || Number(note.dataset.meetingId) === Number(state.todoMeeting);
+      note.classList.toggle('hidden', !(hitKey && hitMeeting));
+    });
+    const grid = $('#notesGrid');
+    if (grid && !grid.querySelector('.stick-note:not(.hidden)')) {
+      if (!grid.querySelector('.empty')) {
+        const tip = document.createElement('div');
+        tip.className = 'empty';
+        tip.textContent = '没有匹配的便签，换个关键词或文件夹。';
+        grid.appendChild(tip);
+      }
+    } else {
+      const tip = grid && grid.querySelector('.empty');
+      if (tip) tip.remove();
+    }
+  }
+
+  function selectTodoNote(note) {
+    $$('#notesGrid .stick-note.selected').forEach((n) => n.classList.remove('selected'));
+    if (!note) { state.selectedTodoId = null; return; }
+    note.classList.add('selected');
+    state.selectedTodoId = Number(note.dataset.noteId);
+  }
+
+  function bindTodoBoard() {
+    if (state.todoKeyHandler) {
+      document.removeEventListener('keydown', state.todoKeyHandler);
+      state.todoKeyHandler = null;
+    }
+    const board = $('#view .todo-board');
+    if (!board) return;
+    const grid = $('#notesGrid');
+    if (!grid) return;
+
+    grid.addEventListener('dragstart', (e) => {
+      const note = e.target.closest('.stick-note');
+      if (!note || note.getAttribute('draggable') !== 'true') return;
+      e.dataTransfer.setData('text/plain', note.dataset.noteId);
+      e.dataTransfer.effectAllowed = 'move';
+      note.classList.add('dragging');
+      selectTodoNote(note);
+    });
+    grid.addEventListener('dragend', (e) => {
+      const note = e.target.closest('.stick-note');
+      if (note) note.classList.remove('dragging');
+      $$('.person-slot.drop-over').forEach((s) => s.classList.remove('drop-over'));
+    });
+    grid.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      selectTodoNote(e.target.closest('.stick-note'));
+    });
+
+    $$('.person-slot').forEach((slot) => {
+      slot.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        slot.classList.add('drop-over');
+      });
+      slot.addEventListener('dragleave', () => slot.classList.remove('drop-over'));
+      slot.addEventListener('drop', (e) => {
+        e.preventDefault();
+        slot.classList.remove('drop-over');
+        const id = Number(e.dataTransfer.getData('text/plain'));
+        if (id) openDispatchModal(id, Number(slot.dataset.personId));
+      });
+      slot.addEventListener('click', () => {
+        if (!state.selectedTodoId) { toast('先点一张便签，再点同事'); return; }
+        const note = $(`#notesGrid .stick-note[data-note-id="${state.selectedTodoId}"]`);
+        if (note && note.getAttribute('draggable') !== 'true') {
+          toast('只有待确认的草稿可以派发');
+          return;
+        }
+        openDispatchModal(state.selectedTodoId, Number(slot.dataset.personId));
+      });
+      slot.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        slot.click();
+      });
+    });
+
+    state.todoKeyHandler = (e) => {
+      if (state.view !== 'todos') return;
+      const tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.key === '/') {
+        e.preventDefault();
+        const input = $('#todoSearch');
+        if (input) input.focus();
+        return;
+      }
+      if (['1', '2', '3'].includes(e.key)) {
+        const tab = ['mine', 'draft', 'all'][Number(e.key) - 1];
+        const btn = $(`#view .tab[data-tab="${tab}"]`);
+        if (btn) btn.click();
+        return;
+      }
+      const notes = $$('#notesGrid .stick-note:not(.hidden)');
+      if (!notes.length) return;
+      const current = notes.findIndex((n) => Number(n.dataset.noteId) === state.selectedTodoId);
+      if (e.key === 'j' || e.key === 'k') {
+        e.preventDefault();
+        const next = e.key === 'j'
+          ? Math.min(notes.length - 1, current + 1)
+          : Math.max(0, current < 0 ? 0 : current - 1);
+        selectTodoNote(notes[next]);
+        notes[next].scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      if (!state.selectedTodoId) return;
+      if (e.key === 'd' || e.key === 'D') {
+        e.preventDefault();
+        const note = notes[current];
+        if (!note || note.getAttribute('draggable') !== 'true') {
+          toast('只有待确认的草稿可以派发');
+          return;
+        }
+        openDispatchModal(state.selectedTodoId);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const note = notes[current];
+        const meetingId = note && note.dataset.meetingId;
+        if (meetingId) openMeeting(Number(meetingId));
+      } else if (e.key === 'Escape') {
+        selectTodoNote(null);
+      }
+    };
+    document.addEventListener('keydown', state.todoKeyHandler);
+  }
+
+  /** 派发成功后增量更新；失败或不在便签墙时回退整页刷新 */
+  async function afterTodoDispatched(todoId) {
+    if (state.view !== 'todos' || state.todoView !== 'board') {
+      await refreshTodoView();
+      return;
+    }
+    const note = $(`#notesGrid .stick-note[data-note-id="${todoId}"]`);
+    if (!note) { await refreshTodoView(); return; }
+    note.classList.add('leaving');
+    setTimeout(() => note.remove(), 160);
+    try {
+      const summary = await api('/api/todo/summary?userId=' + user.id);
+      state.todoSummary = summary;
+      const counts = {
+        mine: (summary.pending || 0) + (summary.doing || 0) + (summary.overdue || 0),
+        draft: summary.draftMine || 0,
+        all: summary.total || 0
+      };
+      Object.keys(counts).forEach((k) => {
+        const el = $(`#view .tab[data-tab="${k}"] .tab-count`);
+        if (el) el.textContent = counts[k];
+      });
+    } catch (e) {
+      /* 静默校准失败不影响主流程 */
+    }
   }
 
   /* ================= 组织架构 ================= */
@@ -2394,23 +2714,24 @@
       </tr>`).join('');
 
     $('#view').innerHTML = `
-      <div class="page-head">
-        <div><h2>组织架构</h2><p class="muted">部门树 + 员工，助理识别人名的白名单就来自这里</p></div>
-        <div class="head-actions">
+      <div class="doc">
+        ${docHead('STAFF DIRECTORY / 人员名录', ISSUE_NO)}
+        ${docTitleRow('人员名录', '部门与员工；助理识别人名的白名单', `<div class="doc-title-actions">
           <button class="btn" data-act="add-dept">+ 新增部门</button>
           <button class="btn primary" data-act="add-user">+ 新增员工</button>
+        </div>`)}
+        <div class="grid-2 org-grid">
+          <div class="card">
+            <div class="card-head"><h3>部门索引</h3><button class="btn sm ghost" data-act="filter-dept" data-dept="0">查看全部</button></div>
+            <ul class="dept-tree">${deptNodes(tree)}</ul>
+          </div>
+          <div class="card table-card">
+            <div class="card-head" style="padding:12px 14px 0"><h3>员工 ${state.filterDept ? '（已按部门筛选）' : ''}</h3></div>
+            ${rows ? `<table><thead><tr><th>员工</th><th>部门</th><th>角色</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`
+              : '<div class="empty">该部门暂无员工</div>'}
+          </div>
         </div>
-      </div>
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-head"><h3>部门树</h3><button class="btn sm ghost" data-act="filter-dept" data-dept="0">查看全部</button></div>
-          <ul class="dept-tree">${deptNodes(tree)}</ul>
-        </div>
-        <div class="card table-card">
-          <div class="card-head" style="padding:12px 14px 0"><h3>员工 ${state.filterDept ? '（已按部门筛选）' : ''}</h3></div>
-          ${rows ? `<table><thead><tr><th>员工</th><th>部门</th><th>角色</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`
-            : '<div class="empty">该部门暂无员工</div>'}
-        </div>
+        ${docFoot(5)}
       </div>`;
   }
 
@@ -2448,11 +2769,12 @@
       </div>`).join('');
 
     $('#view').innerHTML = `
-      <div class="page-head">
-        <div><h2>消息中心</h2><p class="muted">派发、逾期、纪要发布都会发站内信</p></div>
-        <div><button class="btn" data-act="read-all">全部标为已读</button></div>
-      </div>
-      ${cards || '<div class="empty">暂无消息</div>'}`;
+      <div class="doc">
+        ${docHead('CORRESPONDENCE / 往来函件', ISSUE_NO)}
+        ${docTitleRow('往来函件', '派发、逾期、纪要发布都会发站内信', `<button class="btn" data-act="read-all">全部标为已读</button>`)}
+        <div class="notice-list">${cards || '<div class="empty">暂无消息</div>'}</div>
+        ${docFoot(6)}
+      </div>`;
   }
 
   async function refreshUnread() {
@@ -2600,6 +2922,20 @@
           state.todoTab = el.dataset.tab;
           await renderTodos();
           break;
+        case 'todo-view':
+          state.todoView = el.dataset.view === 'list' ? 'list' : 'board';
+          localStorage.setItem('todoView', state.todoView);
+          await renderTodos();
+          break;
+        case 'todo-folder': {
+          const meetingId = Number(el.dataset.meeting) || null;
+          state.todoMeeting = meetingId;
+          $$('#view .folder-item').forEach((b) => {
+            b.classList.toggle('active', Number(b.dataset.meeting) === (meetingId || 0));
+          });
+          applyTodoFilter();
+          break;
+        }
         case 'batch-confirm':
           await openBatchConfirm(state.meetingTodos);
           break;
