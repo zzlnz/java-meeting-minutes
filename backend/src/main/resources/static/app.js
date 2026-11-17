@@ -1,11 +1,20 @@
 'use strict';
 
 (function () {
-  const user = JSON.parse(localStorage.getItem('meetingUser') || 'null');
-  if (!user) {
+  let user = null;
+  try {
+    user = JSON.parse(localStorage.getItem('meetingUser') || 'null');
+  } catch (e) {
+    // 本地缓存被手改/损坏时不让整个应用停在空白页
+    localStorage.removeItem('meetingUser');
+  }
+  if (!user || typeof user !== 'object' || user.id == null || !user.name || !user.role) {
+    localStorage.removeItem('meetingUser');
     location.href = '/index.html';
     return;
   }
+
+  const TodoSort = window.TodoSort;
 
   const MEETING_STATUS = {
     DRAFT: ['草稿', 'gray'],
@@ -64,6 +73,19 @@
     selectedTodoId: null,
     todoKeyword: '',
     todoMeeting: null,
+    todoRecords: [],
+    todoCacheKey: null,
+    todoCreatedTotal: 0,
+    todoSort: TodoSort.normalize({
+      field: localStorage.getItem('todoSortField') || 'due',
+      dir: localStorage.getItem('todoSortDir') || 'asc'
+    }),
+    todoMore: null,
+    todoMoreOutside: null,
+    todoMoreEsc: null,
+    inlineEditor: null,
+    inlineEsc: null,
+    meetingTodoSort: { field: 'due', dir: 'asc' },
     todoKeyHandler: null,
     suppressNoteClick: false,
     minutesDirty: false,
@@ -317,6 +339,7 @@
 
   function closeModal() {
     state.modalGuard = null;
+    state.minutesDirty = false;
     cleanupModalRoot();
     const root = $('#modalRoot');
     root.classList.remove('show');
@@ -591,6 +614,8 @@
   /* ================= 会议详情 ================= */
 
   async function openMeeting(id, focus) {
+    closeTodoMore();
+    closeInlineEditor();
     try {
       const m = await api('/api/meeting/' + id);
       const minutes = await api('/api/minutes/meeting/' + id + '/latest').catch(() => null);
@@ -612,7 +637,23 @@
       if (focus) setTimeout(() => focusMeetingSection(focus), 120);
     } catch (e) {
       toast(e.message, 'err');
+      state.meeting = null;
+      state.minutes = null;
+      state.minutesVersions = [];
+      state.meetingTodos = [];
+      state.meetingFiles = [];
+      // 直接打开不存在/已删除的会议链接时，回到目录而不是留下空白主区域
+      await renderMeetings();
     }
+  }
+
+  /** 深链高亮：先移除再重加，保证连续搜索同一目标时动画能重新触发 */
+  function flashElement(el) {
+    if (!el) return;
+    el.classList.remove('focus-flash');
+    void el.offsetWidth;
+    el.classList.add('focus-flash');
+    setTimeout(() => el.classList.remove('focus-flash'), 1600);
   }
 
   /** 搜索深链：滚动到对应章节并高亮具体记录 */
@@ -625,16 +666,15 @@
     const section = document.getElementById(map[focus.type] || 'sec-info');
     if (!section) return;
     section.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    section.classList.add('focus-flash');
-    setTimeout(() => section.classList.remove('focus-flash'), 1600);
+    flashElement(section);
     if (focus.id && (focus.type === 'todo' || focus.type === 'file')) {
       const selector = focus.type === 'todo'
         ? `[data-todo-id="${focus.id}"]`
         : `[data-file-row="${focus.id}"]`;
       const row = document.querySelector(selector);
       if (row) {
-        row.classList.add('focus-flash');
         row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        flashElement(row);
       }
     }
   }
@@ -654,12 +694,15 @@
   function renderFilesCard(meeting, files) {
     const canParse = ['FINISHED', 'MINUTES_PENDING'].includes(meeting.status);
     const parseHint = canParse ? '' : '结束会议后才能整理纪要';
+    const canManageFiles = canEditMeeting(meeting);
     const rows = (files || []).map((f) => {
       const st = FILE_STATUS[f.parseStatus] || [f.parseStatus || '—', 'gray'];
       const tags = (f.tags || []).map((t) => `<span class="file-tag">${esc(t)}</span>`).join('');
       const running = FILE_RUNNING.has(f.parseStatus);
+      const canManageFile = canManageFiles
+        || (f.uploadedBy != null && Number(f.uploadedBy) === Number(user.id));
       return `<tr data-file-row="${f.id}">
-        <td><input type="checkbox" data-file-id="${f.id}"></td>
+        <td>${canManageFiles ? `<input type="checkbox" data-file-id="${f.id}">` : ''}</td>
         <td>
           <div class="content"><button class="file-link" data-act="preview-file" data-id="${f.id}" title="预览${f.category === 'TEXT' ? '文字稿' : '录音和对应文字稿'}">${esc(f.originalName)}</button></div>
           <div class="sub">${f.category === 'TEXT' ? '文字稿' : '录音'} · ${esc(f.uploadedByName || '—')} · ${fmt(f.createdAt)}</div>
@@ -670,12 +713,12 @@
         <td><span class="pill ${st[1]}" data-file-status="${f.id}">${st[0]}</span></td>
         <td class="file-actions">
           <button class="btn sm ghost" data-act="preview-file" data-id="${f.id}">预览</button>
-          <button class="btn sm ${running ? '' : 'primary'}" data-act="parse-file" data-id="${f.id}"
+          ${canManageFile ? `<button class="btn sm ${running ? '' : 'primary'}" data-act="parse-file" data-id="${f.id}"
             ${running || !canParse ? 'disabled' : ''} title="${esc(parseHint)}">
             ${f.parseStatus === 'SUCCESS' ? '重新整理' : '整理'}
           </button>
           <button class="btn sm ghost" data-act="edit-file-tags" data-id="${f.id}">标签</button>
-          <button class="btn sm danger" data-act="delete-file" data-id="${f.id}">删除</button>
+          <button class="btn sm danger" data-act="delete-file" data-id="${f.id}">删除</button>` : ''}
         </td>
       </tr>`;
     }).join('');
@@ -688,10 +731,10 @@
       <div class="card-head">
         <h3>会议文件 <span class="muted">${(files || []).length} 个</span></h3>
         <div class="head-actions">
-          <button class="btn sm primary" data-act="batch-parse-files" ${canParse ? '' : 'disabled'}
+          ${canManageFiles ? `<button class="btn sm primary" data-act="batch-parse-files" ${canParse ? '' : 'disabled'}
             title="${esc(parseHint)}">批量整理纪要</button>
           <button class="btn sm" data-act="upload-files">+ 上传文件</button>
-          <button class="btn sm ghost" data-act="batch-delete-files">删除选中</button>
+          <button class="btn sm ghost" data-act="batch-delete-files">删除选中</button>` : ''}
         </div>
       </div>
       <div class="filter-bar">
@@ -699,15 +742,15 @@
         <input id="fileSearch" class="search-input" placeholder="搜索文件名，回车确认" value="${esc(state.fileFilter.keyword)}">
       </div>
       ${rows ? `<div class="table-card"><table>
-        <thead><tr><th><input type="checkbox" id="fileSelectAll" title="全选"></th><th>文件</th><th>大小</th><th>整理状态</th><th>操作</th></tr></thead>
+        <thead><tr><th>${canManageFiles ? '<input type="checkbox" id="fileSelectAll" title="全选">' : ''}</th><th>文件</th><th>大小</th><th>整理状态</th><th>操作</th></tr></thead>
         <tbody>${rows}</tbody></table></div>`
         : '<div class="empty">还没有文件。上传录音或 txt 文字稿后，可勾选多个文件点「批量整理纪要」。</div>'}
       <div class="upload-progress" id="uploadProgress" style="display:none">
         <div class="row"><b id="uploadText">0%</b><span class="muted">正在上传…</span></div>
         <div class="bar"><i id="uploadBar"></i></div>
       </div>
-      <input type="file" id="fileInputMulti" accept=".mp3,.m4a,.wav,.aac,.amr,.txt" multiple hidden>
-      <div class="hint-line">支持录音和 txt 文字稿，可多选；勾选文件后点「批量整理纪要」会生成一份统一纪要草稿。</div>
+      <input type="file" id="fileInputMulti" accept=".mp3,.m4a,.wav,.aac,.amr,.webm,.ogg,.mp4,.txt" multiple hidden>
+      <div class="hint-line">支持 mp3/m4a/wav/aac/amr/webm/ogg/mp4 录音与 txt 文字稿，可多选；勾选文件后点「批量整理纪要」会生成一份统一纪要草稿。</div>
     </div>`;
   }
 
@@ -1024,10 +1067,11 @@
       bar.innerHTML = '';
       return;
     }
-    const elapsed = Math.floor((Date.now() - r.startedAt - r.pausedTotal) / 1000);
+    const paused = r.recorder.state === 'paused';
+    const pausedNow = paused && r.pausedAt ? Date.now() - r.pausedAt : 0;
+    const elapsed = Math.max(0, Math.floor((Date.now() - r.startedAt - r.pausedTotal - pausedNow) / 1000));
     const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
     const ss = String(elapsed % 60).padStart(2, '0');
-    const paused = r.recorder.state === 'paused';
     bar.classList.add('show');
     bar.innerHTML = `
       <span class="rec-dot${paused ? ' paused' : ''}"></span>
@@ -1278,10 +1322,12 @@
     }
 
     const more = [];
-    if (canEditMeeting(m)) {
+    const canManageMeeting = canEditMeeting(m);
+    if (canManageMeeting) {
       more.push(`<button class="btn sm ghost" data-act="edit-meeting" data-id="${m.id}">编辑会议信息</button>`);
     }
-    if (['DRAFT', 'ONGOING', 'FINISHED', 'MINUTES_PENDING'].includes(m.status)
+    if (canManageMeeting
+        && ['DRAFT', 'ONGOING', 'FINISHED', 'MINUTES_PENDING'].includes(m.status)
         && (!main || main.act !== 'upload-files')) {
       more.push(`<button class="btn sm ghost" data-act="upload-files" data-id="${m.id}">${m.hasAudio ? '重新上传文件' : '上传录音/文字稿'}</button>`);
     }
@@ -1292,10 +1338,11 @@
         && ['FINISHED', 'MINUTES_PENDING', 'PUBLISHED'].includes(m.status)) {
       more.push(`<button class="btn sm ghost" data-act="manual-minutes" data-id="${m.id}">手动写纪要</button>`);
     }
-    if (['FINISHED', 'MINUTES_PENDING'].includes(m.status) && (!main || main.act !== 'gen-ai')) {
+    if (canCreateMinutes(m) && ['FINISHED', 'MINUTES_PENDING'].includes(m.status)
+        && (!main || main.act !== 'gen-ai')) {
       more.push(`<button class="btn sm ghost" data-act="gen-ai" data-id="${m.id}">重新整理</button>`);
     }
-    if (['DRAFT', 'ONGOING'].includes(m.status)) {
+    if (canManageMeeting && ['DRAFT', 'ONGOING'].includes(m.status)) {
       more.push(`<button class="btn sm danger" data-act="meeting-status" data-status="CANCELLED" data-id="${m.id}">取消会议</button>`);
     }
     if (m.status === 'ONGOING' && canEditMeeting(m)) {
@@ -1411,6 +1458,16 @@
     const drafts = state.meetingTodos.filter((t) => t.dispatchStatus === 'DRAFT' && t.status !== 'CANCELLED');
     const dispatched = state.meetingTodos.filter((t) => t.dispatchStatus !== 'DRAFT');
     const canBatch = drafts.length > 0 && drafts.every(canConfirmDraft);
+    const sortedDrafts = TodoSort.sortTodos(drafts, state.meetingTodoSort);
+    const sortedDispatched = TodoSort.sortTodos(dispatched, state.meetingTodoSort);
+    let prevGroup = null;
+    sortedDispatched.forEach((t, index) => {
+      const group = TodoSort.groupKey(t, state.meetingTodoSort.field);
+      t._groupStart = index === 0 || group !== prevGroup;
+      prevGroup = group;
+    });
+    const meetingSortOptions = TodoSort.FIELDS.map((field) =>
+      `<option value="${field}"${state.meetingTodoSort.field === field ? ' selected' : ''}>${TodoSort.FIELD_LABELS[field]}</option>`).join('');
 
     const draftHtml = drafts.length ? `
       <div class="card confirm-card">
@@ -1419,14 +1476,15 @@
           ${canBatch ? `<button class="btn primary sm" data-act="batch-confirm">全部按建议确认</button>` : '<span class="muted">等待会议组织者确认</span>'}
         </div>
         <div class="confirm-list">
-          ${drafts.map((t) => `
+          ${sortedDrafts.map((t) => `
             <div class="confirm-item" data-todo-id="${t.id}">
               <div class="ci-body">
                 <div class="content">${esc(t.content)}</div>
                 ${t.sourceQuote ? `<div class="sub">依据：${esc(t.sourceQuote.slice(0, 80))}</div>` : ''}
                 <div class="ci-meta">
-                  <span class="meta-chip">建议负责人：${t.assigneeName ? esc(t.assigneeName) : '待指派'}</span>
-                  <span class="meta-chip">截止：${fmt(t.dueTime)}</span>
+                  <span class="meta-chip">建议负责人：${todoInlineField(t, 'assignee',
+                    t.assigneeName ? esc(t.assigneeName) : '待指派')}</span>
+                  <span class="meta-chip">截止：${todoInlineField(t, 'due', fmt(t.dueTime))}</span>
                   ${t.confidence !== null && t.confidence !== undefined ? `<span class="meta-chip">置信度 ${t.confidence}</span>` : ''}
                 </div>
               </div>
@@ -1442,15 +1500,15 @@
         <div class="confirm-hint">待办先以草稿保存。确认派发后才会给负责人发站内信，并进入“待接收”。</div>
       </div>` : '';
 
-    const rows = dispatched.map((t) => `
-      <tr data-todo-id="${t.id}">
+    const rows = sortedDispatched.map((t) => `
+      <tr data-todo-id="${t.id}" class="${t._groupStart ? 'group-start' : ''}">
         <td>
           <div class="content">${esc(t.content)}</div>
           ${t.sourceQuote ? `<div class="sub">依据：${esc(t.sourceQuote.slice(0, 60))}</div>` : ''}
         </td>
-        <td>${t.assigneeName ? esc(t.assigneeName) : '<span class="pill amber">待指派</span>'}</td>
-        <td>${fmt(t.dueTime)}</td>
-        <td>${priorityText(t.priority)}</td>
+        <td>${todoInlineField(t, 'assignee', t.assigneeName ? esc(t.assigneeName) : '<span class="pill amber">待指派</span>')}</td>
+        <td>${todoInlineField(t, 'due', fmt(t.dueTime))}</td>
+        <td>${todoInlineField(t, 'priority', priorityText(t.priority))}</td>
         <td>${t.source === 'AI' ? `<span class="pill purple">助理</span> <span class="confidence">${t.confidence !== null && t.confidence !== undefined ? t.confidence : ''}</span>` : '<span class="pill gray">手动</span>'}</td>
         <td>${todoStatusPill(t)}</td>
         <td><span class="muted">去待办中心处理</span></td>
@@ -1464,10 +1522,18 @@
       <div class="card">
         <div class="card-head">
           <h3>已派发待办</h3>
-          <div><span class="muted">共 ${dispatched.length} 条</span> <button class="btn sm ghost" data-act="go-todos">去待办中心</button></div>
+          <div class="meeting-todo-head-actions">
+            <div class="todo-sort" title="排序作用于本场会议全部待办">
+              <span class="sort-label">排序</span>
+              <select id="meetingTodoSortField" class="sort-select">${meetingSortOptions}</select>
+              <button type="button" class="btn sm" data-act="meeting-todo-sort-dir">${state.meetingTodoSort.dir === 'asc' ? '升序 ↑' : '降序 ↓'}</button>
+            </div>
+            <span class="muted">共 ${dispatched.length} 条</span>
+            <button class="btn sm ghost" data-act="go-todos">去待办中心</button>
+          </div>
         </div>
         <div class="table-card">
-          <table><thead><tr><th>内容</th><th>负责人</th><th>截止</th><th>优先级</th><th>来源</th><th>状态</th><th>操作</th></tr></thead>
+          <table><thead><tr><th>内容</th><th>负责人</th><th>截止日期</th><th>重要度</th><th>来源</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>${rows}</tbody></table>
         </div>
       </div>` : '');
@@ -1529,12 +1595,72 @@
     }
 
     const moreHtml = more.length
-      ? `<details class="row-more"><summary class="btn sm ghost">更多</summary>
-        <div class="row-more-menu">${more.map((a) =>
-          `<button class="btn sm ghost" data-act="${a.act}" data-id="${t.id}"${a.status ? ` data-status="${a.status}"` : ''}>${a.label}</button>`).join('')}
-        </div></details>`
+      ? `<button type="button" class="btn sm ghost row-more-trigger" data-act="todo-more"
+          data-todo-id="${t.id}" data-more="${esc(JSON.stringify(more))}">更多</button>`
       : '';
     return (primary ? primary + ' ' : '') + moreHtml;
+  }
+
+  /** 可编辑字段统一渲染：无权限/已完成时退化为只读文本 */
+  function todoInlineField(t, field, html, cls = '') {
+    const editable = canManageTodo(t) && !['DONE', 'CANCELLED'].includes(t.status);
+    if (!editable) return `<span class="${cls}">${html}</span>`;
+    return `<button type="button" class="inline-field ${cls}" data-act="inline-edit"
+      data-field="${field}" data-todo-id="${t.id}"
+      title="点击修改${TodoSort.FIELD_LABELS[field] || ''}">${html}</button>`;
+  }
+
+  /** “更多”使用 body 级浮层，避免 details 展开把列表行/便签撑高造成跳动 */
+  function closeTodoMore() {
+    if (state.todoMoreOutside) {
+      document.removeEventListener('pointerdown', state.todoMoreOutside);
+      state.todoMoreOutside = null;
+    }
+    if (state.todoMoreEsc) {
+      document.removeEventListener('keydown', state.todoMoreEsc);
+      state.todoMoreEsc = null;
+    }
+    window.removeEventListener('scroll', closeTodoMore, true);
+    window.removeEventListener('resize', closeTodoMore);
+    if (state.todoMore) {
+      state.todoMore.remove();
+      state.todoMore = null;
+    }
+  }
+
+  function openTodoMore(anchor, actions, todoId) {
+    closeTodoMore();
+    if (!actions || !actions.length) return;
+    const pop = document.createElement('div');
+    pop.className = 'todo-more-popover';
+    // 即使样式缓存异常，也强制脱离文档流，避免按钮点击把列表撑高
+    pop.style.position = 'fixed';
+    pop.style.zIndex = '130';
+    pop.innerHTML = actions.map((a) =>
+      `<button type="button" class="btn sm ghost" data-act="${a.act}" data-id="${todoId}"
+        ${a.status ? `data-status="${a.status}"` : ''}>${esc(a.label)}</button>`).join('');
+    document.body.appendChild(pop);
+    const rect = anchor.getBoundingClientRect();
+    const width = pop.offsetWidth;
+    const height = pop.offsetHeight;
+    const left = Math.min(Math.max(8, rect.right - width), window.innerWidth - width - 8);
+    let top = rect.bottom + 6;
+    if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 6);
+    pop.style.left = left + 'px';
+    pop.style.top = top + 'px';
+    state.todoMore = pop;
+    state.todoMoreOutside = (e) => {
+      if (state.todoMore && !state.todoMore.contains(e.target) && !anchor.contains(e.target)) {
+        closeTodoMore();
+      }
+    };
+    document.addEventListener('pointerdown', state.todoMoreOutside);
+    state.todoMoreEsc = (e) => {
+      if (e.key === 'Escape') closeTodoMore();
+    };
+    document.addEventListener('keydown', state.todoMoreEsc);
+    window.addEventListener('scroll', closeTodoMore, true);
+    window.addEventListener('resize', closeTodoMore);
   }
 
   async function loadTranscript(id) {
@@ -2247,10 +2373,12 @@
           return;
         }
         const hasContent = ['topicList', 'decisionList', 'todoList'].some((listId) =>
-          $$('#' + listId + ' .editor-row').some((row) =>
-            $$('textarea', row).some((el) => el.value.trim())
-            || $$('select, input', row).some((el) => el.value)
-          )
+          $$('#' + listId + ' .editor-row').some((row) => {
+            const textFilled = $$('textarea', row).some((el) => el.value.trim());
+            const assignee = $('.todo-assignee', row);
+            const due = $('.todo-due', row);
+            return textFilled || (assignee && assignee.value) || (due && due.value);
+          })
         );
         if (hasContent && !window.confirm('识别会替换已有内容的议题/决策/待办，继续吗？')) {
           return;
@@ -2614,29 +2742,233 @@
 
   /* ================= 待办中心 ================= */
 
-  async function renderTodos() {
+  function findTodoById(id) {
+    return (state.todoRecords || []).find((t) => Number(t.id) === Number(id))
+      || (state.meetingTodos || []).find((t) => Number(t.id) === Number(id))
+      || null;
+  }
+
+  function closeInlineEditor() {
+    if (state.inlineEsc) {
+      document.removeEventListener('keydown', state.inlineEsc);
+      state.inlineEsc = null;
+    }
+    if (state.inlineOutside) {
+      document.removeEventListener('pointerdown', state.inlineOutside);
+      state.inlineOutside = null;
+    }
+    if (state.inlineEditor) {
+      state.inlineEditor.remove();
+      state.inlineEditor = null;
+    }
+  }
+
+  /** 字段内联编辑：小浮层不改变卡片/行高，选择和日期变化后立即保存 */
+  function openInlineEditor(anchor) {
+    const field = anchor.dataset.field;
+    const todo = findTodoById(Number(anchor.dataset.todoId));
+    if (!todo || !['assignee', 'due', 'priority'].includes(field)) return;
+    if (!canManageTodo(todo) || ['DONE', 'CANCELLED'].includes(todo.status)) {
+      toast('已完成或已取消的待办不能修改', 'err');
+      return;
+    }
+    closeInlineEditor();
+    const pop = document.createElement('div');
+    pop.className = 'inline-editor';
+    // 强制 fixed，避免样式未加载时浮层参与文档流导致页面跳动
+    pop.style.position = 'fixed';
+    pop.style.zIndex = '130';
+    let control = '';
+    if (field === 'assignee') {
+      control = `<select id="inlineValue">${userOptions(todo.assigneeId)}</select>`;
+    } else if (field === 'due') {
+      const value = todo.dueTime ? toLocalInput(todo.dueTime) : quickDue('tomorrow');
+      control = `<input id="inlineValue" type="datetime-local" value="${esc(value)}">`;
+    } else {
+      control = `<select id="inlineValue">${priorityOptions(todo.priority)}</select>`;
+    }
+    pop.innerHTML = `<div class="inline-editor-head">
+        <span>修改${TodoSort.FIELD_LABELS[field]}</span>
+        <button type="button" class="inline-editor-close" title="关闭">×</button>
+      </div>
+      ${control}
+      <div class="inline-editor-foot">
+        <span>选择后立即保存</span>
+        <button type="button" class="btn sm primary" id="inlineSave">保存</button>
+      </div>`;
+    document.body.appendChild(pop);
+
+    const rect = anchor.getBoundingClientRect();
+    const width = pop.offsetWidth;
+    const height = pop.offsetHeight;
+    let left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8);
+    let top = rect.bottom + 6;
+    if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 6);
+    pop.style.left = left + 'px';
+    pop.style.top = top + 'px';
+    state.inlineEditor = pop;
+
+    const input = pop.querySelector('#inlineValue');
+    if (input) {
+      input.focus();
+      if (input.select) input.select();
+    }
+
+    let committed = false;
+    const commit = async () => {
+      if (committed || !input) return;
+      committed = true;
+      const value = input.value;
+      closeInlineEditor();
+      if (!value) return;
+      await saveTodoField(todo, field, value);
+    };
+    if (input) {
+      input.addEventListener('change', commit);
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          closeInlineEditor();
+        }
+      });
+    }
+    const saveBtn = pop.querySelector('#inlineSave');
+    if (saveBtn) saveBtn.onclick = commit;
+    const closeBtn = pop.querySelector('.inline-editor-close');
+    if (closeBtn) closeBtn.onclick = closeInlineEditor;
+
+    state.inlineEsc = (e) => {
+      if (e.key === 'Escape') closeInlineEditor();
+    };
+    document.addEventListener('keydown', state.inlineEsc);
+    state.inlineOutside = (e) => {
+      if (state.inlineEditor && !state.inlineEditor.contains(e.target) && !anchor.contains(e.target)) {
+        closeInlineEditor();
+      }
+    };
+    document.addEventListener('pointerdown', state.inlineOutside);
+  }
+
+  async function saveTodoField(todo, field, value) {
+    const snapshot = {
+      assigneeId: todo.assigneeId,
+      assigneeName: todo.assigneeName,
+      dueTime: todo.dueTime,
+      priority: todo.priority,
+      status: todo.status
+    };
+    if (field === 'assignee') {
+      const target = (state.users || []).find((u) => Number(u.id) === Number(value));
+      todo.assigneeId = Number(value);
+      todo.assigneeName = target ? target.name : '';
+      if (todo.dispatchStatus === 'DISPATCHED') todo.status = 'PENDING';
+    } else if (field === 'due') {
+      todo.dueTime = dt(value);
+    } else if (field === 'priority') {
+      todo.priority = value;
+    }
+    if (field === 'assignee' && state.todoTab === 'mine'
+        && Number(todo.assigneeId) !== Number(user.id)) {
+      state.todoRecords = state.todoRecords.filter((t) => Number(t.id) !== Number(todo.id));
+    }
+
+    // 待办中心先本地重排并反馈，再提交服务端；失败时回滚
+    if (state.view === 'todos') {
+      await renderTodos(true);
+    }
+
+    try {
+      if (field === 'assignee' && snapshot.status !== 'CANCELLED'
+          && todo.dispatchStatus === 'DISPATCHED') {
+        await api('/api/todo/' + todo.id + '/reassign?operatorId=' + user.id, {
+          method: 'POST',
+          body: { assigneeId: todo.assigneeId, dueTime: todo.dueTime || null }
+        });
+      } else {
+        await api('/api/todo/' + todo.id + '?operatorId=' + user.id, {
+          method: 'PUT',
+          body: {
+            meetingId: todo.meetingId,
+            minutesId: todo.minutesId,
+            assigneeId: todo.assigneeId,
+            content: todo.content,
+            detail: todo.detail,
+            dueTime: todo.dueTime,
+            priority: todo.priority,
+            source: todo.source
+          }
+        });
+      }
+      toast('已更新' + TodoSort.FIELD_LABELS[field]);
+      if (state.view === 'detail' && state.meeting) {
+        await openMeeting(state.meeting.id);
+      }
+    } catch (e) {
+      Object.assign(todo, snapshot);
+      toast(friendlyError(e), 'err');
+      if (state.view === 'todos') {
+        await renderTodos();
+      } else if (state.view === 'detail' && state.meeting) {
+        await openMeeting(state.meeting.id);
+      }
+    }
+  }
+
+  /** 分页拉取全部待办，排序基于完整数据而不是当前可见页 */
+  async function fetchAllTodos(params) {
+    const all = [];
+    let page = 1;
+    const size = 100;
+    while (page <= 50) {
+      const data = await api('/api/todo/page?page=' + page + '&size=' + size + params);
+      const rows = data.records || [];
+      all.push(...rows);
+      const total = Number(data.total || 0);
+      if (!rows.length || all.length >= total) break;
+      page++;
+    }
+    return all;
+  }
+
+  async function renderTodos(reuse = false) {
     state.view = 'todos';
     location.hash = '#todos';
     $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === 'todos'));
 
-    const summary = await api('/api/todo/summary?userId=' + user.id);
-    state.todoSummary = summary;
     if (!state.todoTab) state.todoTab = 'mine';
     if (state.todoTab === 'all' && !isManagerUser()) state.todoTab = 'mine';
+    const cacheKey = user.id + ':' + state.todoTab;
 
-    let url = '/api/todo/page?page=1&size=100&viewerId=' + user.id;
-    if (state.todoTab === 'draft') {
-      url += '&creatorId=' + user.id;
-    } else if (state.todoTab === 'mine') {
-      url += '&assigneeId=' + user.id + '&dispatchStatus=DISPATCHED';
+    let summary;
+    let records;
+    let createdTotal;
+    if (reuse && state.todoCacheKey === cacheKey) {
+      summary = state.todoSummary;
+      records = state.todoRecords;
+      createdTotal = state.todoCreatedTotal;
+    } else {
+      summary = await api('/api/todo/summary?userId=' + user.id);
+      let params = '&viewerId=' + user.id;
+      if (state.todoTab === 'draft') {
+        params += '&creatorId=' + user.id;
+      } else if (state.todoTab === 'mine') {
+        params += '&assigneeId=' + user.id + '&dispatchStatus=DISPATCHED';
+      }
+      const all = await fetchAllTodos(params);
+      const createdPage = await api('/api/todo/page?page=1&size=1&creatorId=' + user.id + '&viewerId=' + user.id)
+        .catch(() => ({ total: 0 }));
+      createdTotal = Number(createdPage.total || 0);
+      records = state.todoTab === 'mine'
+        ? all.filter((t) => !['DONE', 'CANCELLED'].includes(t.status))
+        : all;
+      state.todoSummary = summary;
+      state.todoRecords = records;
+      state.todoCreatedTotal = createdTotal;
+      state.todoCacheKey = cacheKey;
     }
-    const data = await api(url);
-    const createdPage = await api('/api/todo/page?page=1&size=1&creatorId=' + user.id + '&viewerId=' + user.id)
-      .catch(() => ({ total: 0 }));
-    const createdTotal = Number(createdPage.total || 0);
-    const records = state.todoTab === 'mine'
-      ? (data.records || []).filter((t) => !['DONE', 'CANCELLED'].includes(t.status))
-      : (data.records || []);
 
     const tabs = [
       {
@@ -2672,30 +3004,71 @@
       </button>`).join('');
 
     // 便签
-    const noteHtml = records.map((t) => {
+    const noteDueMeta = (t) => {
+      if (!t.dueTime) return { text: '未设截止', cls: 'none', title: '未设置截止时间' };
+      const raw = String(t.dueTime).replace('T', ' ');
+      const d = new Date(raw.replace(/-/g, '/'));
+      if (Number.isNaN(d.getTime())) return { text: raw.slice(0, 16), cls: '', title: raw };
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      const sameDay = d.toDateString() === now.toDateString();
+      const tomorrow = new Date(now);
+      tomorrow.setDate(now.getDate() + 1);
+      const isTomorrow = d.toDateString() === tomorrow.toDateString();
+      const overdue = d < now && !['DONE', 'CANCELLED'].includes(t.status);
+      const text = sameDay ? `今天 ${time}` : (isTomorrow ? `明天 ${time}` : `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}`);
+      return { text, cls: overdue ? 'overdue' : (sameDay ? 'today' : ''), title: raw };
+    };
+
+    const sortedRecords = TodoSort.sortTodos(records, state.todoSort);
+    let prevGroup = null;
+    sortedRecords.forEach((t, index) => {
+      const group = TodoSort.groupKey(t, state.todoSort.field);
+      t._groupStart = index === 0 || group !== prevGroup;
+      prevGroup = group;
+    });
+
+    const inlineField = todoInlineField;
+    const meetingLinkHtml = (t, cls = 'note-meeting') => t.meetingId
+      ? `<button type="button" class="inline-field ${cls}" data-act="open-meeting" data-id="${t.meetingId}"
+          title="打开所属会议">${esc(t.meetingTitle || '未命名会议')}</button>`
+      : `<span class="${cls}">未关联会议</span>`;
+
+    const noteHtml = sortedRecords.map((t) => {
       const draggable = t.dispatchStatus === 'DRAFT' && canConfirmDraft(t);
       const tone = t.status === 'DONE' ? 'tone-green'
         : (t.status === 'OVERDUE' ? 'tone-rose'
           : (t.source === 'AI' ? 'tone-blue' : 'tone-yellow'));
-      const meta = [
-        t.meetingTitle ? esc(t.meetingTitle) : '',
-        t.assigneeName ? esc(t.assigneeName) : '待指派',
-        t.priority === 'HIGH' ? '高优先级' : ''
-      ].filter(Boolean).join(' · ');
-      return `<article class="stick-note ${tone}${t.status === 'DONE' ? ' is-done' : ''}${draggable ? ' can-drag' : ''}"
+      const due = noteDueMeta(t);
+      const statusInfo = todoDisplay(t);
+      const ownerName = t.assigneeName || '';
+      const priorityLabel = t.priority === 'HIGH' ? '高优先级' : (t.priority === 'LOW' ? '低' : '普通');
+      const priorityClass = 'note-chip note-priority' + (t.priority === 'HIGH' ? ' chip-high' : '');
+      return `<article class="stick-note ${tone}${t.status === 'DONE' ? ' is-done' : ''}${draggable ? ' can-drag' : ''}${t._groupStart ? ' group-start' : ''}"
         data-note-id="${t.id}" data-meeting-id="${t.meetingId || ''}" data-can-drag="${draggable}"
         data-search="${esc((t.content + ' ' + (t.meetingTitle || '') + ' ' + (t.assigneeName || '')).toLowerCase())}"
         tabindex="0"
-        aria-label="${esc(t.content)}，${draggable ? '可拖到右侧派发' : '按查看'}"
+        aria-label="${esc(t.content)}，负责人 ${esc(ownerName || '待指派')}，截止 ${esc(due.text)}"
         title="${draggable ? '拖到右侧同事完成派发' : ''}">
         <span class="note-tape" aria-hidden="true"></span>
-        <div class="note-top">
-          <span class="note-mark">${t.source === 'AI' ? '助理整理' : '手写'}</span>
-          <span class="note-due">${fmt(t.dueTime)}</span>
+        <div class="note-head">
+          ${inlineField(t, 'assignee', `<span class="owner-ava">${esc(ownerName ? ownerName.slice(0, 1) : '?')}</span>
+            <span class="owner-text"><b>${ownerName ? esc(ownerName) : '待指派'}</b><small>负责人</small></span>`,
+            'note-owner' + (ownerName ? '' : ' is-unassigned'))}
+          ${inlineField(t, 'due', `<span class="due-label">截止</span><b>${esc(due.text)}</b>`,
+            'note-due ' + due.cls)}
         </div>
         <h4 class="note-title">${esc(t.content)}</h4>
-        <div class="note-meta">${meta}</div>
-        <div class="note-actions">${todoActions(t)}</div>
+        <div class="note-meta-row">
+          ${inlineField(t, 'priority', priorityLabel, priorityClass)}
+          <span class="note-chip">${t.source === 'AI' ? '助理整理' : '手写'}</span>
+          <span class="note-status ${statusInfo[1]}">${esc(statusInfo[0])}</span>
+        </div>
+        <div class="note-foot">
+          ${meetingLinkHtml(t)}
+          <div class="note-actions">${todoActions(t)}</div>
+        </div>
       </article>`;
     }).join('');
 
@@ -2712,15 +3085,15 @@
     }).join('');
 
     // 列表视图
-    const rows = records.map((t) => `
-      <tr>
+    const rows = sortedRecords.map((t) => `
+      <tr class="${t._groupStart ? 'group-start' : ''}" data-todo-id="${t.id}">
         <td>
           <div class="content">${esc(t.content)}</div>
-          ${t.meetingTitle ? `<div class="sub">${esc(t.meetingTitle)}</div>` : ''}
+          ${t.meetingId ? `<div class="sub">${meetingLinkHtml(t, 'inline-meeting')}</div>` : ''}
         </td>
-        <td>${t.assigneeName ? esc(t.assigneeName) : '<span class="pill amber">待指派</span>'}</td>
-        <td>${fmt(t.dueTime)}</td>
-        <td>${priorityText(t.priority)}</td>
+        <td>${inlineField(t, 'assignee', t.assigneeName ? esc(t.assigneeName) : '<span class="pill amber">待指派</span>')}</td>
+        <td>${inlineField(t, 'due', fmt(t.dueTime))}</td>
+        <td>${inlineField(t, 'priority', priorityText(t.priority))}</td>
         <td>${t.source === 'AI' ? '<span class="pill purple">助理</span>' : '<span class="pill gray">手动</span>'}</td>
         <td>${todoStatusPill(t)}</td>
         <td>${todoActions(t)}</td>
@@ -2746,10 +3119,21 @@
         </aside>
       </div>`;
 
+    const sortHeader = (field, label) => {
+      const active = state.todoSort.field === field;
+      const mark = active ? (state.todoSort.dir === 'asc' ? '↑' : '↓') : '↕';
+      return `<button type="button" class="th-sort${active ? ' active' : ''}" data-act="todo-sort"
+        data-field="${field}">${label}<span>${mark}</span></button>`;
+    };
+
     const listHtml = `<div class="card table-card ledger">
-      ${rows ? `<table><thead><tr><th>内容</th><th>负责人</th><th>截止</th><th>优先级</th><th>来源</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`
+      ${rows ? `<table><thead><tr><th>内容</th><th>${sortHeader('assignee', '负责人')}</th><th>${sortHeader('due', '截止日期')}</th><th>${sortHeader('priority', '重要度')}</th><th>${sortHeader('source', '来源')}</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`
         : `<div class="empty">${emptyText}</div>`}
     </div>`;
+
+    const sortOptions = TodoSort.FIELDS.map((field) =>
+      `<option value="${field}"${state.todoSort.field === field ? ' selected' : ''}>${TodoSort.FIELD_LABELS[field]}</option>`).join('');
+    const sortDirText = state.todoSort.dir === 'asc' ? '升序 ↑' : '降序 ↓';
 
     $('#view').innerHTML = `
       <div class="doc">
@@ -2758,6 +3142,11 @@
         <div class="todo-toolbar">
           <div class="tabs">${tabsHtml}</div>
           <div class="todo-tools">
+            <div class="todo-sort" title="排序作用于当前页签的全部待办">
+              <span class="sort-label">排序</span>
+              <select id="todoSortField" class="sort-select">${sortOptions}</select>
+              <button type="button" class="btn sm" data-act="todo-sort-dir" data-dir="${state.todoSort.dir}">${sortDirText}</button>
+            </div>
             <input id="todoSearch" class="search-input" placeholder="搜索内容、会议或负责人" value="${esc(state.todoKeyword)}">
             <div class="view-toggle">
               <button class="${state.todoView === 'board' ? 'on' : ''}" data-act="todo-view" data-view="board">便签</button>
@@ -2771,6 +3160,14 @@
       </div>`;
 
     bindTodoBoard();
+    const sortFieldSelect = $('#todoSortField');
+    if (sortFieldSelect) {
+      sortFieldSelect.onchange = () => {
+        state.todoSort.field = sortFieldSelect.value;
+        localStorage.setItem('todoSortField', state.todoSort.field);
+        renderTodos(true);
+      };
+    }
     const search = $('#todoSearch');
     if (search) {
       let timer = null;
@@ -2963,6 +3360,15 @@
     }
     const note = $(`#notesGrid .stick-note[data-note-id="${todoId}"]`);
     if (!note) { await refreshTodoView(); return; }
+    const cached = (state.todoRecords || []).find((t) => Number(t.id) === Number(todoId));
+    if (cached) {
+      if (state.todoTab === 'draft') {
+        state.todoRecords = state.todoRecords.filter((t) => Number(t.id) !== Number(todoId));
+      } else {
+        cached.dispatchStatus = 'DISPATCHED';
+        cached.status = 'PENDING';
+      }
+    }
     note.classList.add('leaving');
     setTimeout(() => note.remove(), 160);
     try {
@@ -2991,6 +3397,7 @@
     const tree = await api('/api/dept/tree');
     const data = await api('/api/user/page?page=1&size=200' + (state.filterDept ? '&deptId=' + state.filterDept : ''));
     state.orgUsers = data.records || [];
+    const canAdmin = user.role === 'ADMIN';
 
     const rows = (data.records || []).map((u) => `
       <tr>
@@ -2998,20 +3405,20 @@
         <td>${esc(u.deptName || '—')}</td>
         <td>${ROLE[u.role] || esc(u.role)}</td>
         <td>${u.status === 1 ? '<span class="pill green">在职</span>' : '<span class="pill gray">离职</span>'}</td>
-        <td><button class="btn sm ghost" data-act="edit-user" data-id="${u.id}">编辑</button></td>
+        <td>${canAdmin ? `<button class="btn sm ghost" data-act="edit-user" data-id="${u.id}">编辑</button>` : '<span class="muted">—</span>'}</td>
       </tr>`).join('');
 
     $('#view').innerHTML = `
       <div class="doc">
         ${docHead('STAFF DIRECTORY / 人员名录', ISSUE_NO)}
-        ${docTitleRow('人员名录', '部门与员工；助理识别人名的白名单', `<div class="doc-title-actions">
+        ${docTitleRow('人员名录', '部门与员工；助理识别人名的白名单', canAdmin ? `<div class="doc-title-actions">
           <button class="btn" data-act="add-dept">+ 新增部门</button>
           <button class="btn primary" data-act="add-user">+ 新增员工</button>
-        </div>`)}
+        </div>` : '')}
         <div class="grid-2 org-grid">
           <div class="card">
             <div class="card-head"><h3>部门索引</h3><button class="btn sm ghost" data-act="filter-dept" data-dept="0">查看全部</button></div>
-            <ul class="dept-tree">${deptNodes(tree)}</ul>
+            <ul class="dept-tree">${deptNodes(tree, canAdmin)}</ul>
           </div>
           <div class="card table-card">
             <div class="card-head" style="padding:12px 14px 0"><h3>员工 ${state.filterDept ? '（已按部门筛选）' : ''}</h3></div>
@@ -3023,16 +3430,16 @@
       </div>`;
   }
 
-  function deptNodes(nodes) {
+  function deptNodes(nodes, canAdmin = false) {
     return (nodes || []).map((n) => `
       <li class="${state.filterDept === n.id ? 'active' : ''}" data-act="filter-dept" data-dept="${n.id}">
         <span class="dept-name">${esc(n.name)}${n.leaderName ? `<em>${esc(n.leaderName)}</em>` : ''}</span>
-        <span class="dept-ops">
+        ${canAdmin ? `<span class="dept-ops">
           <button class="btn sm ghost" data-act="edit-dept" data-id="${n.id}">编辑</button>
           <button class="btn sm danger" data-act="delete-dept" data-id="${n.id}">删除</button>
-        </span>
+        </span>` : ''}
       </li>
-      ${(n.children && n.children.length) ? '<div class="children">' + deptNodes(n.children) + '</div>' : ''}
+      ${(n.children && n.children.length) ? '<div class="children">' + deptNodes(n.children, canAdmin) + '</div>' : ''}
     `).join('');
   }
 
@@ -3096,6 +3503,10 @@
   async function onViewClick(e) {
     const el = e.target.closest('[data-act]');
     if (!el) return;
+    await handleViewAction(el);
+  }
+
+  async function handleViewAction(el) {
     const act = el.dataset.act;
     const id = Number(el.dataset.id || 0);
     const btn = el.tagName === 'BUTTON' ? el : null;
@@ -3220,8 +3631,45 @@
         case 'reassign-todo':
           await openReassignModal(id);
           break;
+        case 'todo-sort': {
+          const field = el.dataset.field;
+          if (state.todoSort.field === field) {
+            state.todoSort.dir = state.todoSort.dir === 'asc' ? 'desc' : 'asc';
+          } else {
+            state.todoSort.field = field;
+            state.todoSort.dir = 'asc';
+          }
+          state.todoSort = TodoSort.normalize(state.todoSort);
+          localStorage.setItem('todoSortField', state.todoSort.field);
+          localStorage.setItem('todoSortDir', state.todoSort.dir);
+          await renderTodos(true);
+          break;
+        }
+        case 'todo-sort-dir':
+          state.todoSort.dir = state.todoSort.dir === 'asc' ? 'desc' : 'asc';
+          localStorage.setItem('todoSortDir', state.todoSort.dir);
+          await renderTodos(true);
+          break;
+        case 'meeting-todo-sort-dir':
+          state.meetingTodoSort.dir = state.meetingTodoSort.dir === 'asc' ? 'desc' : 'asc';
+          if (state.meeting) await openMeeting(state.meeting.id);
+          break;
+        case 'inline-edit':
+          openInlineEditor(el);
+          break;
+        case 'todo-more': {
+          let actions = [];
+          try {
+            actions = JSON.parse(el.dataset.more || '[]');
+          } catch (e) {
+            actions = [];
+          }
+          openTodoMore(el, actions, Number(el.dataset.todoId));
+          break;
+        }
         case 'todo-tab':
           state.todoTab = el.dataset.tab;
+          state.todoMeeting = null;
           await renderTodos();
           break;
         case 'todo-view':
@@ -3243,6 +3691,7 @@
           break;
         case 'go-todos':
           state.todoTab = null;
+          state.todoMeeting = null;
           await renderTodos();
           break;
         case 'create-todo':
@@ -3396,6 +3845,17 @@
       b.onclick = () => setView(b.dataset.view);
     });
     $('#view').addEventListener('click', onViewClick);
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('.todo-more-popover [data-act]');
+      if (!btn) return;
+      closeTodoMore();
+      handleViewAction(btn);
+    });
+    document.addEventListener('change', (e) => {
+      if (e.target.id !== 'meetingTodoSortField') return;
+      state.meetingTodoSort.field = e.target.value;
+      if (state.meeting) openMeeting(state.meeting.id);
+    });
     bindTaskDock();
     bindGlobalSearch();
     window.addEventListener('hashchange', async () => {
@@ -3403,13 +3863,19 @@
       if (!raw) return;
       if (raw.startsWith('meeting/')) {
         const id = Number(raw.split('/')[1].split('?')[0]);
-        if (!state.meeting || Number(state.meeting.id) !== id) await openMeeting(id);
+        if (state.view !== 'detail' || !state.meeting || Number(state.meeting.id) !== id) {
+          await openMeeting(id);
+        }
       } else {
         if (state.view === raw) return;
         await setView(raw);
       }
     });
-    window.addEventListener('beforeunload', () => {
+    window.addEventListener('beforeunload', (e) => {
+      if (state.minutesDirty) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
       if (state.recording) {
         state.recording.stream.getTracks().forEach((t) => t.stop());
       }
@@ -3427,6 +3893,9 @@
     }
 
     const hash = location.hash.replace('#', '');
+    const query = new URLSearchParams(location.search);
+    const tab = query.get('tab');
+    if (['mine', 'draft', 'all'].includes(tab)) state.todoTab = tab;
     if (hash.indexOf('meeting/') === 0) {
       await openMeeting(Number(hash.split('/')[1]));
     } else {
@@ -3439,11 +3908,15 @@
   }
 
   async function setView(view) {
+    closeTodoMore();
+    closeInlineEditor();
     if (view === 'home') return renderHome();
     if (view === 'meetings') return renderMeetings();
     if (view === 'todos') return renderTodos();
     if (view === 'org') return renderOrg();
     if (view === 'notify') return renderNotify();
+    // 未知 hash（手输/旧链接）回工作台，避免主区域空白
+    return renderHome();
   }
 
   init();

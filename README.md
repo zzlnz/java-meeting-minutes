@@ -137,12 +137,18 @@ javaee期末大作业/
 │   │   ├── ai/               AI 任务、流水线、LLM/ASR 适配器
 │   │   └── auth/             轻量登录
 │   └── src/main/resources/static/   前端页面（index/app/demo）
-├── db/schema.sql             13 张表
-├── db/seed.sql               6 部门 + 6 员工
-├── db/demo_dataset.sql       清空业务表并写入 5 场演示会议
-├── docs/                     架构、评测、答辩稿
-├── start.sh                  一键启动
-└── 会议录音.mp3              演示录音
+├── db/                       数据库脚本（schema / seed / demo / migration）
+├── docs/                     架构、评测、答辩稿、ai-context
+├── assets/                   演示素材（会议录音.mp3、大作业选题.pdf）
+├── artifacts/                生成的 PPT 工程（本地保留，不纳入 Git）
+├── 答辩材料/                 答辩 Word、架构图、流水线图、PPT 生成指令
+├── 会议智记-答辩PPT-B/       最终答辩 PPT（按要求原样保留）
+├── logs/                     运行日志（自动生成，不纳入 Git）
+├── .run/                     运行期 PID（自动生成，不纳入 Git）
+├── start.sh / start.command  macOS / Linux 一键启动（可双击 .command）
+├── start.bat / start.ps1     Windows 一键启动
+├── README.md                 项目说明
+└── .gitignore                版本管理忽略规则
 ```
 
 ## 5. 本地启动
@@ -274,7 +280,7 @@ java -jar target/meeting-ai-0.0.1-SNAPSHOT.jar
 
 ### 第二幕：AI 增强
 
-1. 新建会议，上传 `会议录音.mp3`
+1. 新建会议，上传 `assets/会议录音.mp3`
 2. 点“AI 生成纪要”，观察六状态进度条
 3. 几十秒后得到纪要草稿 + 4 条待办草稿（`DRAFT`，带建议负责人、截止、置信度、原文依据）
 4. 在会议详情「待办确认」区点「确认派发」：弹窗已预填 AI 负责人和截止，可直接改；也可点「全部按建议确认」批量派发

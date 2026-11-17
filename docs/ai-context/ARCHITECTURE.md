@@ -38,9 +38,11 @@ javaee期末大作业/
 │   ├── reset_demo.sql                  清业务数据，保留部门和员工
 │   └── migration_dispatch.sql          待办派发字段迁移
 ├── docs/                               现有材料 + ai-context
-├── start.sh                            启动脚本
-├── 会议录音.mp3                         演示录音
-└── 大作业选题.pdf                       选题材料
+├── assets/                             演示素材（会议录音、选题 PDF）
+├── artifacts/                          生成的 PPT 工程（本地保留，不入库）
+├── 答辩材料/                           答辩报告、图、PPT 指令
+├── 会议智记-答辩PPT-B/                 最终答辩 PPT（原样保留）
+└── start.sh                            启动脚本（另有 .command/.bat/.ps1）
 ```
 
 Java 源文件共 81 个（`find backend/src/main/java -name '*.java' | wc -l`）。Git 已于 2026-11-14 初始化（`main` 分支）；没有 `backend/src/test` 测试源码。

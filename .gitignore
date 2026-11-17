@@ -31,22 +31,19 @@ backend/nohup.out
 asr_test.txt
 demo.txt
 meeting.txt
+__pycache__/
+*.pyc
 
-# Unknown local scratch / generated directory
-{{pkgetc}}/
+# 测试证据日志需要随报告提交（其余日志仍忽略）
+!docs/testing/evidence/*.log
 
 # Local agent workspace (not part of the project)
 .trae/
 
-# 自动生成的 PPT 工作目录（体积大，不纳入版本管理）
+# 生成类产物（PPT 工程与导出中间件，体积大，不纳入版本管理）
+artifacts/
 会议智记-答辩PPT*/
-答辩材料/ppt-work/
-答辩材料/会议智记答辩_ppt169_*/
+会议智记-飞书PPT*/
 
-# Android / Gradle build output
-cooler-app/.gradle/
-cooler-app/build/
-cooler-app/app/build/
-cooler-app/local.properties
-cooler-app/keystore.properties
-cooler-app/keystore/
+# 本地 Agent 分享/缓存产物
+.trae-html-share-packages/

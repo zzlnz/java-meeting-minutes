@@ -92,6 +92,16 @@ public class AiTaskRunner {
         step(t, "TRANSCRIBING", "TRANSCRIBE", 10);
         updateFileStatusByTaskNo(t.getTaskNo(), "TRANSCRIBING", null);
         Meeting meeting = meetingService.getMeeting(t.getBizId());
+        // 会议级“整理纪要”入口不会把 taskNo 写回文件；按 audio_path 找回源文件，
+        // 否则 ASR 分句只存在内存里，文件预览永远拿不到 segments。
+        if (file == null) {
+            file = findByMeetingAudio(meeting);
+            if (file != null) {
+                file.setTaskNo(t.getTaskNo());
+                file.setParseStatus("TRANSCRIBING");
+                fileMapper.updateById(file);
+            }
+        }
         String transcript;
         String segmentsJson = null;
         boolean existing = StringUtils.hasText(meeting.getTranscript());
@@ -425,6 +435,18 @@ public class AiTaskRunner {
         }
         return fileMapper.selectOne(Wrappers.<MeetingFile>lambdaQuery()
                 .eq(MeetingFile::getTaskNo, taskNo)
+                .last("LIMIT 1"));
+    }
+
+    /** 会议级 AI 任务的源录音：audio_path 与 meeting_file.file_path 一致。 */
+    private MeetingFile findByMeetingAudio(Meeting meeting) {
+        if (meeting == null || !StringUtils.hasText(meeting.getAudioPath())) {
+            return null;
+        }
+        return fileMapper.selectOne(Wrappers.<MeetingFile>lambdaQuery()
+                .eq(MeetingFile::getMeetingId, meeting.getId())
+                .eq(MeetingFile::getFilePath, meeting.getAudioPath())
+                .orderByDesc(MeetingFile::getId)
                 .last("LIMIT 1"));
     }
 

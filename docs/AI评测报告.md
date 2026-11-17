@@ -16,7 +16,7 @@
 
 | 项 | 值 |
 |---|---|
-| 音频 | `会议录音.mp3`，70.7 秒，单人朗读三人会议脚本 |
+| 音频 | `assets/会议录音.mp3`，70.7 秒，单人朗读三人会议脚本 |
 | 参考文本 | 203 字 |
 | 人工标注待办 | 4 条 |
 | 人工标注决策 | 2 条 |
@@ -131,7 +131,7 @@ curl -X POST http://localhost:8080/api/meeting \
   -d '{"title":"登录模块评审会","deptId":2,"startTime":"2026-11-13 10:00:00","participantIds":[2,3,4]}'
 
 curl -X POST http://localhost:8080/api/meeting/2/upload \
-  -F 'file=@会议录音.mp3'
+  -F 'file=@assets/会议录音.mp3'
 
 # 4. 发起 AI 任务并轮询
 curl -X POST 'http://localhost:8080/api/ai/task?meetingId=2'

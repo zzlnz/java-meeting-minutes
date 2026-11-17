@@ -16,7 +16,7 @@
 | 前端 | 原生 HTML/CSS/JS，浏览器访问 `http://localhost:8080/app.html` |
 | ASR | `mlx-community/whisper-large-v3-turbo`（`ai.asr.provider=whisper`） |
 | LLM | Ollama `qwen3.5:9b`（`http://127.0.0.1:11434`） |
-| 测试数据 | 演示录音 `会议录音.mp3`（70.7 秒，单人朗读）；当前数据库另有工作数据 |
+| 测试数据 | 演示录音 `assets/会议录音.mp3`（70.7 秒，单人朗读）；当前数据库另有工作数据 |
 | 自动化测试 | 9 个测试类、84 个用例；`mvn test` 全通过（2026-11-14） |
 
 ## 2. 测试工具与命令
@@ -158,7 +158,7 @@ SELECT id,title,status,start_time,end_time,location FROM meeting ORDER BY id;
 | T-48 | 录音全链路（ASR） | 临时会议 22 上传 mp3 → 解析 | ASR 转写 + 结构化纪要 + 待办草稿 | 2026-11-14 20:26 实测：任务 `SUCCESS`（26.6s，含 TRANSCRIBING）；文件 `AUDIO/SUCCESS`；会议 `DRAFT` 且 `hasTranscript=true`；纪要 `AI/DRAFT`，摘要 200+ 字、议题 2、决策 2；待办 4 条 `AI/DRAFT`。会议无参会人，姓名不在白名单，故待办待指派（符合人名白名单规则） | 通过（当前运行） | `FileService.parse` → `TranscribeService` → `MinutesPipeline` |
 | T-49 | 并发重复派发 | 10 个并发请求派发同一草稿 | 只有 1 个成功，其余 409 | 2026-11-14 20:36 实测：修复前所有请求进入业务逻辑；条件更新后 `{code=0:1, code=409:9}`，最终 `PENDING/DISPATCHED` 唯一 | 通过（当前运行） | `TodoService.dispatchInternal` |
 | T-50 | 演示数据重置 | 执行 `db/demo_dataset.sql` 后查行数与页面 | 清空后 10 表为 0；落库 5/18/2/2/7/7/2/3/2/6 | 2026-11-14 20:49 实测：清空校验全部 0；落库 meeting=5、participant=18、file=2、minutes=2、todo=7、notify=7、ai_task=2、ai_artifact=3、ai_call_log=2、operation_log=6；接口与页面 5 项验证通过 | 通过（当前运行） | `db/demo_dataset.sql` |
-| T-51 | 录音/文字稿预览 | 打开会议 3 → 点文件名/预览 → 播放、关闭；`curl` 预览接口 | 弹窗非全屏，含音频播放器与文字稿；遮罩可关闭；Range 返回 206 | 2026-11-14 21:15 实测：`GET /api/file/3/preview` 返回 `200 audio/mpeg`、`Content-Length=2828010`；`Range: bytes=0-1023` 返回 `206`、`Content-Range: bytes 0-1023/2828010`、1024 字节；`GET /api/file/3/text` 返回转写全文。浏览器实测：会议录音.mp3 弹窗含播放器（0:00/1:10）与文字稿，点遮罩关闭；asr_test.txt 弹窗仅显示文本内容 | 通过（当前运行） | `FileController.preview/text`、`app.js previewFile` |
+| T-51 | 录音/文字稿预览 | 打开会议 3 → 点文件名/预览 → 播放、关闭；`curl` 预览接口 | 弹窗非全屏，含音频播放器与文字稿；遮罩可关闭；Range 返回 206 | 2026-11-14 21:15 实测：`GET /api/file/3/preview` 返回 `200 audio/mpeg`、`Content-Length=2828010`；`Range: bytes=0-1023` 返回 `206`、`Content-Range: bytes 0-1023/2828010`、1024 字节；`GET /api/file/3/text` 返回转写全文。浏览器实测：assets/会议录音.mp3 弹窗含播放器（0:00/1:10）与文字稿，点遮罩关闭；asr_test.txt 弹窗仅显示文本内容 | 通过（当前运行） | `FileController.preview/text`、`app.js previewFile` |
 | T-52 | 跨页面任务持久化 | 插入临时运行中任务 → 首页显示 Dock → 切待办中心 → 任务转 SUCCESS → 点结果卡 | Dock 跨页面常驻；不刷新也能更新完成；可跳会议详情 | 2026-11-14 21:18 实测：`GET /api/ai/task/running` 返回 `产品需求评审/EXTRACTING/70%`；首页右下角 Dock 显示「产品需求评审 · 要点抽取 · 70%」，切到待办中心仍常驻；后台置 `SUCCESS` 后 60 秒内卡片变为「解析完成，点击查看结果」，点击跳转 `#meeting/3`。临时任务已删除 | 通过（当前运行） | `AiTaskController.running`、`app.js trackTask/renderTaskDock` |
 | T-53 | 批量预检与批量解析 | 临时会议 6 上传 2 个 txt → `batch-precheck` → `batch-parse` → 轮询 | 预检返回 2 个可用文件、总大小、预计耗时；任务 2/2 成功并生成一份草稿 | 2026-11-14 21:52 实测：预检 `eligible=2`、`totalSize=335`、`estimatedText=约 1 分钟`；任务 `SUCCESS`、`batchSucceeded=2`、`costMs≈30s`、`currentFile=null`；纪要 `v1` 来源含两个文件；待办 3 条自动分配张三/李四/王五 | 通过（当前运行） | `FileService.batchPrecheck/batchParse`、`AiTaskRunner.runBatch` |
 | T-54 | 批量UI全流程 | 会议 7 两个 txt（含 JWT/Session 矛盾）→ 全选 → 预检 → 开始生成 → 完成 | 预检弹窗、Dock 批量进度、逐文件状态、来源标签、冲突区、编辑保存 | 2026-11-14 22:00 实测：预检显示 2 文件/322 B/约 1 分钟；Dock 从 `0/2` 到 `2/2`，文件行变为排队中/抽取中/已解析；完成后纪要卡片显示「批量生成」徽章、来源 `batch-a.txt`/`batch-b.txt`、冲突待确认 1 条（鉴权方案：JWT vs Session，双方来源正确）；编辑摘要并「仅保存草稿」后来源与冲突仍保留。临时会议已清理 | 通过（当前运行） | `app.js openBatchParseModal/renderTaskDock/syncFileCard/minutesContentHtml` |

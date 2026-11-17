@@ -105,6 +105,6 @@ chore(repo): 初始化 Git 与提交规范
 - `backend/src` 源码与静态页面；
 - `db/schema.sql`、`seed.sql`、`reset_demo.sql`、`migration_dispatch.sql`；
 - `docs/` 与 `docs/ai-context/`；
-- `README.md`、`start.sh`、`会议录音.mp3`、`大作业选题.pdf`。
+- `README.md`、`start.sh`、`assets/会议录音.mp3`、`assets/大作业选题.pdf`。
 
 基线提交后，任何修改都按上面的 type/scope 规范提交。
