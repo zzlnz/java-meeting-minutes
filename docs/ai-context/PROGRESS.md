@@ -295,7 +295,7 @@
 **2026-11-14 项目速览**：新增 `docs/项目速览.md`，基于 ai-context 与源码做独立上手总结；核对 81 个 Java 文件、39 个接口映射、11 张表、1719 行 `app.js`；`/api/health` 返回 `code=0`、`db=11`；未改业务代码。
 
 1. **2026-11-14 文档任务（本次）**：创建 `docs/ai-context/` 六份文档；只读盘点源码、数据库、接口、测试目录；未改业务代码。
-2. **2026-11-14 会议时间/地点**：`MeetingService.create/update/changeStatus`、`MeetingController.update`、`app.js` 统一会议弹窗/本地时间/结束时间提示/编辑入口/列表时间范围/静态版本；`README.md`、`docs/答辩稿.md` 同步说明。
+2. **2026-11-14 会议时间/地点**：`MeetingService.create/update/changeStatus`、`MeetingController.update`、`app.js` 统一会议弹窗/本地时间/结束时间提示/编辑入口/列表时间范围/静态版本；`README.md`、`答辩材料/03-答辩讲稿与问答.md` 同步说明。
 3. **2026-11-14 手动纪要增强**：`MinutesSummaryAiService`、`PromptTemplates.summaryExtractSystem`、`MinutesController.extract`、`app.js` 摘要 AI 按钮；支持摘要 → 议题/决策/待办，不落库。
 4. **2026-11-13 手动待办与派发**：`MinutesForm.todos`、`MinutesService.parseManualTodos/syncManualTodos`、`TodoService.deleteManualDrafts/createAiTodos`、`TodoVO.minutesId`、`MinutesExtractResult.todos`；前端待办编辑区、派发/改派/批量/更多操作。
 5. **2026-11-13 AI 流水线与演示基线**：`ai/` 包、`PromptTemplates`、`DateResolver`、`AssigneeResolver`、`TranscriptCorrector`；`docs/基线报告.md`、`docs/AI评测报告.md` 记录小样本评测。

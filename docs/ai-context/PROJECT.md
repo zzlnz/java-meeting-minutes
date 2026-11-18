@@ -126,6 +126,6 @@
 2. 当前数据库 `meeting_ai` 的实际表结构与数据；
 3. `db/schema.sql`、`db/seed.sql`、`db/reset_demo.sql`、`db/migration_dispatch.sql`；
 4. 本目录六份文档；
-5. `README.md`、`docs/架构图.md`、`docs/答辩稿.md` 等既有材料。
+5. `README.md`、`docs/架构图.md`、`答辩材料/03-答辩讲稿与问答.md` 等既有材料。
 
 当文档与代码冲突时，**以代码和数据库为准**，并更新本目录，不要沿用旧结论。
