@@ -12,6 +12,8 @@ public class AiStatusVO {
     private String provider;
     private String model;
     private boolean cloud;
+    /** 云端模式是否已经保存 API Key；不返回 Key 本身 */
+    private boolean apiKeyConfigured;
     private String asrProvider;
     private String asrModel;
 }

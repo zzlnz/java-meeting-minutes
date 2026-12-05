@@ -3,11 +3,9 @@ package com.zhanshuihua.meeting.ai.llm;
 import com.zhanshuihua.meeting.ai.config.AiProperties;
 import com.zhanshuihua.meeting.common.BizException;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
-import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
@@ -22,10 +20,9 @@ import java.util.Map;
  * 云端 OpenAI 兼容实现：/chat/completions。
  * 适配阿里云百炼、DeepSeek、火山方舟等提供 OpenAI 兼容端点的服务。
  * 只替换“生成纪要”的模型调用，ASR 仍走本地 Whisper。
+ * 不再是固定 Bean，由 RuntimeLlmClient 按当前配置创建，支持运行时切换。
  */
 @Slf4j
-@Service
-@ConditionalOnProperty(name = "ai.llm.provider", havingValue = "cloud")
 public class OpenAiCompatLlmClient implements LlmClient {
 
     private final AiProperties props;

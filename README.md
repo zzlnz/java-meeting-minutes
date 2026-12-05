@@ -282,7 +282,20 @@ java -jar target/meeting-ai-0.0.1-SNAPSHOT.jar
 
 ### 5.5 云端 LLM 备选（可选）
 
-默认仍走本地 Ollama，不联网也能答辩。需要云端时，改环境变量后重启即可，不用改代码：
+默认仍走本地 Ollama，不联网也能答辩。有两种切换方式。
+
+**方式一（推荐）：页面里直接配置，不用重启**
+
+1. 用管理员账号登录（如 `chen`）
+2. 点左下角“会议助理 · 本地”右侧的“设置”
+3. 选“云端 API”，填 Base URL、模型名和 API Key；可先点“测试连接”
+4. 点“保存并切换”，状态栏立即变成“会议助理 · 云端”
+
+设置只允许管理员修改，Key 只写不读，页面只显示掩码。配置保存在
+`~/.meeting-ai/llm-config.json`（权限 600），可通过 `AI_LLM_SETTINGS_FILE` 改路径。
+前端保存过一次后，该文件优先于 `.env`；删掉文件并重启即回到 `.env` 配置。
+
+**方式二：`.env` 或环境变量**
 
 ```bash
 export AI_LLM_PROVIDER=cloud
@@ -295,9 +308,9 @@ export AI_LLM_API_KEY=你的Key
 要求端点兼容 OpenAI 的 `/chat/completions`。阿里云百炼、DeepSeek、火山方舟等都可以这样接。
 
 - ASR 不变，仍然走本地 `mlx-whisper`；只有“生成纪要/待办”的模型换云。
-- 若云端不支持 `response_format=json_object`，加 `export AI_LLM_JSON_MODE=false`。
+- 若云端不支持 `response_format=json_object`，在页面关掉“JSON 模式”，或设置 `AI_LLM_JSON_MODE=false`。
 - 页面左下角会显示“会议助理 · 本地/云端”，会议详情 AI 进度区会显示实际模型名。
-- 状态接口：`GET /api/ai/status`；恢复本地只需 `unset` 这些变量后重启。
+- 状态接口：`GET /api/ai/status`；设置接口：`GET /api/ai/settings`。
 
 ## 6. 三幕演示
 
@@ -386,7 +399,7 @@ mysql -umeeting -p meeting_ai < db/demo_dataset.sql
 
 ## 10. 质量与文档
 
-- 测试：14 个测试类、118 个用例（105 单元 + 13 集成）；2026-12-02 `mvn test` 118/118。接口黑盒 114、Web 组件 14、UI 21/22（Firefox 1 项环境阻塞）、性能 5/5。
+- 测试：15 个测试类、120 个用例（107 单元 + 13 集成）；2026-12-05 `mvn test` 120/120。接口黑盒 114、Web 组件 14、UI 21/22（Firefox 1 项环境阻塞）、性能 5/5。
 - 测试入口：`docs/testing/测试报告.md`、`docs/testing/测试用例.md`、`docs/testing/evidence/`。
 - 数字基准：`docs/ai-context/FACTS.md`；文档同步映射：`docs/ai-context/DOC_SYNC.md`。
 - 改完代码/文档后执行：

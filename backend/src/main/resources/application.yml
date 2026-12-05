@@ -55,6 +55,8 @@ ai:
     model: "${AI_LLM_MODEL:qwen3.5:9b}"
     api-key: "${AI_LLM_API_KEY:}"
     json-mode: "${AI_LLM_JSON_MODE:true}"
+    # 前端保存的运行时配置；文件存在时优先于上面的环境变量
+    settings-file: "${AI_LLM_SETTINGS_FILE:${user.home}/.meeting-ai/llm-config.json}"
     timeout-seconds: 300
     num-ctx: 16384
     temperature: 0.1

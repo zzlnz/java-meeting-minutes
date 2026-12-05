@@ -2,10 +2,8 @@ package com.zhanshuihua.meeting.ai.llm;
 
 import com.zhanshuihua.meeting.ai.config.AiProperties;
 import com.zhanshuihua.meeting.common.BizException;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
-import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
 import java.time.Duration;
@@ -15,10 +13,8 @@ import java.util.Map;
 
 /**
  * 本地 Ollama 实现：走 /api/chat，强制 JSON 格式。
- * 默认 provider，答辩演示不依赖外网。
+ * 不再是固定 Bean，由 RuntimeLlmClient 按当前配置创建，支持运行时切换。
  */
-@Service
-@ConditionalOnProperty(name = "ai.llm.provider", havingValue = "ollama", matchIfMissing = true)
 public class OllamaLlmClient implements LlmClient {
 
     private final AiProperties props;

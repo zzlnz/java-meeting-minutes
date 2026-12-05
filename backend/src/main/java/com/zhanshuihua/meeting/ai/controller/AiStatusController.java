@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.util.StringUtils;
 
 /**
  * AI 引擎状态：前端用来显示“本地/云端”和模型名。
@@ -27,6 +28,7 @@ public class AiStatusController {
         vo.setProvider(llmClient.provider());
         vo.setModel(llmClient.model());
         vo.setCloud("cloud".equals(llmClient.provider()));
+        vo.setApiKeyConfigured(StringUtils.hasText(aiProperties.getLlm().getApiKey()));
         vo.setAsrProvider(aiProperties.getAsr().getProvider());
         vo.setAsrModel(aiProperties.getAsr().getModel());
         return Result.ok(vo);

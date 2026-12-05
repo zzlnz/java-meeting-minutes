@@ -413,18 +413,25 @@
   function aiProviderLabel(s) {
     if (!s) return '在线';
     if (!s.enabled) return '离线';
-    return s.provider === 'cloud' ? '云端' : '本地';
+    if (s.provider === 'cloud') return s.apiKeyConfigured ? '云端' : '云端未配置';
+    return '本地';
   }
 
   function renderAiStatus() {
-    const el = $('.ai-status');
+    const el = $('#aiStatusBtn');
     if (!el) return;
     const s = state.aiStatus;
     const label = aiProviderLabel(s);
-    el.innerHTML = '<span class="pulse"></span><span></span>';
-    el.lastElementChild.textContent = '会议助理 · ' + label;
+    const labelEl = el.querySelector('[data-ai-label]');
+    if (labelEl) labelEl.textContent = '会议助理 · ' + label;
     el.classList.toggle('offline', !!(s && !s.enabled));
-    el.title = s ? (s.provider === 'cloud' ? '云端模型：' : '本地模型：') + (s.model || '—') : '';
+    el.classList.toggle('cloud', !!(s && s.provider === 'cloud'));
+    const action = el.querySelector('.ai-status-action');
+    if (action) action.hidden = user.role !== 'ADMIN';
+    el.title = s
+      ? (s.provider === 'cloud' ? '云端模型：' : '本地模型：') + (s.model || '—')
+        + (s.provider === 'cloud' && !s.apiKeyConfigured ? '（未配置 API Key）' : '')
+      : '配置 AI 引擎';
   }
 
   function renderAiEngine() {
@@ -437,6 +444,223 @@
     }
     el.textContent = 'AI 引擎：' + aiProviderLabel(s) + ' · ' + (s.model || '—')
       + (s.asrProvider === 'mock' ? ' · ASR 模拟' : '');
+  }
+
+  /**
+   * AI 设置弹窗：本地/云端双套配置，Key 只写不读。
+   * 保存后后端立即切换，前端状态栏同步刷新，不需要重启服务。
+   */
+  async function openAiSettings() {
+    if (!user || user.role !== 'ADMIN') {
+      toast('只有管理员可以修改 AI 引擎设置', 'err');
+      return;
+    }
+    let s;
+    try {
+      s = await api('/api/ai/settings');
+    } catch (e) {
+      toast('读取 AI 设置失败：' + e.message, 'err');
+      return;
+    }
+
+    let provider = s.provider === 'cloud' ? 'cloud' : 'ollama';
+    let clearKey = false;
+    const keyConfigured = !!s.apiKeyConfigured;
+
+    const body = `
+      <div class="ai-mode" role="group" aria-label="AI 运行模式">
+        <button type="button" class="ai-mode-btn${provider === 'ollama' ? ' active' : ''}" data-ai-provider="ollama">
+          <b>本地 Ollama</b><span>离线可用 · 答辩默认</span>
+        </button>
+        <button type="button" class="ai-mode-btn${provider === 'cloud' ? ' active' : ''}" data-ai-provider="cloud">
+          <b>云端 API</b><span>OpenAI 兼容 · 需 Key</span>
+        </button>
+      </div>
+
+      <div class="ai-fields" id="aiLocalFields"${provider === 'cloud' ? ' hidden' : ''}>
+        <div class="field">
+          <label for="aiLocalBaseUrl">本地服务地址</label>
+          <input id="aiLocalBaseUrl" value="${esc(s.localBaseUrl || 'http://127.0.0.1:11434')}"
+            placeholder="http://127.0.0.1:11434" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="aiLocalModel">本地模型</label>
+          <input id="aiLocalModel" value="${esc(s.localModel || 'qwen3.5:9b')}"
+            placeholder="qwen3.5:9b" autocomplete="off">
+        </div>
+        <div class="form-hint">需先启动 Ollama 并 pull 对应模型；本地模式不读取云端 Key。</div>
+      </div>
+
+      <div class="ai-fields" id="aiCloudFields"${provider === 'cloud' ? '' : ' hidden'}>
+        <div class="field">
+          <label for="aiCloudBaseUrl">API 地址（Base URL）</label>
+          <input id="aiCloudBaseUrl" value="${esc(s.cloudBaseUrl || '')}"
+            placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="aiCloudModel">模型名</label>
+          <input id="aiCloudModel" value="${esc(s.cloudModel || '')}" placeholder="qwen-plus" autocomplete="off">
+        </div>
+        <div class="ai-presets">
+          <button type="button" class="ai-preset" data-base="https://dashscope.aliyuncs.com/compatible-mode/v1" data-model="qwen-plus">阿里云百炼</button>
+          <button type="button" class="ai-preset" data-base="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
+          <button type="button" class="ai-preset" data-base="https://ark.cn-beijing.volces.com/api/v3" data-model="">火山方舟</button>
+        </div>
+        <div class="field">
+          <div class="ai-label-row">
+            <label for="aiCloudKey">API Key</label>
+            <button type="button" class="text-btn" id="aiClearKey"${keyConfigured ? '' : ' hidden'}>清除已保存</button>
+          </div>
+          <div class="ai-key-row">
+            <input id="aiCloudKey" type="password" value=""
+              placeholder="${keyConfigured ? '已保存，留空不修改' : 'sk-...'}" autocomplete="new-password">
+            <button type="button" class="text-btn" id="aiToggleKey">显示</button>
+          </div>
+          <div class="form-hint" id="aiKeyHint"></div>
+        </div>
+        <div class="field">
+          <label class="ai-check"><input type="checkbox" id="aiJsonMode"${s.jsonMode ? ' checked' : ''}> 使用 JSON 模式（response_format）</label>
+        </div>
+      </div>
+
+      <div class="ai-test-result" id="aiTestResult"></div>
+    `;
+
+    const collectAiSettings = () => {
+      const payload = {
+        provider,
+        localBaseUrl: $('#aiLocalBaseUrl').value.trim(),
+        localModel: $('#aiLocalModel').value.trim(),
+        cloudBaseUrl: $('#aiCloudBaseUrl').value.trim(),
+        cloudModel: $('#aiCloudModel').value.trim(),
+        jsonMode: $('#aiJsonMode').checked,
+        clearApiKey: clearKey
+      };
+      const key = $('#aiCloudKey').value.trim();
+      if (key) payload.apiKey = key;
+      return payload;
+    };
+
+    modal('AI 引擎设置', body, async () => {
+      const payload = collectAiSettings();
+      if (provider === 'cloud' && !keyConfigured && !payload.apiKey) {
+        toast('请填写云端 API Key', 'err');
+        return false;
+      }
+      await api('/api/ai/settings?operatorId=' + encodeURIComponent(user.id), {
+        method: 'PUT',
+        body: payload
+      });
+      await loadAiStatus();
+      toast(provider === 'cloud' ? '已切换到云端模型' : '已切换到本地模型');
+      return true;
+    }, '保存并切换', false, '<button type="button" class="btn ghost ai-test-btn" id="aiTestBtn">测试连接</button>');
+
+    const resetTest = () => {
+      const el = $('#aiTestResult');
+      if (!el) return;
+      el.className = 'ai-test-result';
+      el.textContent = '';
+    };
+
+    const keyHint = () => {
+      const el = $('#aiKeyHint');
+      if (!el) return;
+      if (clearKey) {
+        el.textContent = '保存后将清除已保存的 Key';
+      } else if (keyConfigured) {
+        el.textContent = '已保存 ' + (s.apiKeyMasked || '****') + '，留空不修改。';
+      } else {
+        el.textContent = '尚未配置。保存后只显示掩码，不回显原文。';
+      }
+    };
+
+    const syncProvider = () => {
+      $$('#modalRoot [data-ai-provider]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.aiProvider === provider);
+      });
+      $('#aiLocalFields').hidden = provider !== 'ollama';
+      $('#aiCloudFields').hidden = provider !== 'cloud';
+      keyHint();
+    };
+
+    $$('#modalRoot [data-ai-provider]').forEach((b) => {
+      b.onclick = () => {
+        provider = b.dataset.aiProvider;
+        syncProvider();
+        resetTest();
+      };
+    });
+
+    $('#aiClearKey').onclick = () => {
+      clearKey = true;
+      $('#aiCloudKey').value = '';
+      $('#aiClearKey').hidden = true;
+      keyHint();
+      resetTest();
+    };
+
+    $('#aiToggleKey').onclick = () => {
+      const input = $('#aiCloudKey');
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      $('#aiToggleKey').textContent = show ? '隐藏' : '显示';
+    };
+
+    $$('#modalRoot .ai-preset').forEach((b) => {
+      b.onclick = () => {
+        $('#aiCloudBaseUrl').value = b.dataset.base;
+        if (b.dataset.model) {
+          $('#aiCloudModel').value = b.dataset.model;
+        } else {
+          $('#aiCloudModel').value = '';
+          $('#aiCloudModel').focus();
+        }
+        resetTest();
+      };
+    });
+
+    ['aiLocalBaseUrl', 'aiLocalModel', 'aiCloudBaseUrl', 'aiCloudModel', 'aiCloudKey'].forEach((id) => {
+      const el = $('#' + id);
+      if (el) el.oninput = resetTest;
+    });
+    $('#aiJsonMode').onchange = resetTest;
+
+    $('#aiTestBtn').onclick = async () => {
+      const btn = $('#aiTestBtn');
+      const result = $('#aiTestResult');
+      const payload = collectAiSettings();
+      if (provider === 'cloud' && !keyConfigured && !payload.apiKey) {
+        result.className = 'ai-test-result err';
+        result.textContent = '请先填写 API Key';
+        return;
+      }
+      btn.disabled = true;
+      result.className = 'ai-test-result testing';
+      result.textContent = '正在连接模型…';
+      try {
+        const data = await api('/api/ai/settings/test?operatorId=' + encodeURIComponent(user.id), {
+          method: 'POST',
+          body: payload
+        });
+        if (data.success) {
+          result.className = 'ai-test-result ok';
+          result.textContent = '连接成功 · ' + (data.model || '') + ' · '
+            + ((data.latencyMs || 0) / 1000).toFixed(1) + 's';
+        } else {
+          result.className = 'ai-test-result err';
+          result.textContent = '连接失败：' + (data.message || '未知错误');
+        }
+      } catch (e) {
+        result.className = 'ai-test-result err';
+        result.textContent = '连接失败：' + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
+    keyHint();
+    syncProvider();
   }
 
   function userOptions(selected) {
@@ -4196,6 +4420,16 @@
       localStorage.removeItem('meetingUser');
       location.href = '/index.html';
     };
+    const aiStatusBtn = $('#aiStatusBtn');
+    if (aiStatusBtn) {
+      aiStatusBtn.onclick = openAiSettings;
+      aiStatusBtn.onkeydown = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openAiSettings();
+        }
+      };
+    }
     $$('.nav-item').forEach((b) => {
       b.onclick = () => setView(b.dataset.view);
     });
