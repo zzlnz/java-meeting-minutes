@@ -54,6 +54,22 @@
     RETRO: ['复盘会', '突出根因与改进动作']
   };
 
+  const TEMPLATE_FOCUS = {
+    GENERAL: ['议题与结论', '决策与依据', '待办与负责人'],
+    REVIEW: ['评审结论', '风险与待确认项', '改进动作'],
+    WEEKLY: ['本周进展', '阻塞与风险', '下周计划'],
+    ONE_ON_ONE: ['反馈与诉求', '双方承诺', '后续跟进'],
+    RETRO: ['问题与根因', '改进动作', '责任人与时间']
+  };
+
+  const TEMPLATE_TITLE_HINT = {
+    GENERAL: '例如：登录模块进度会',
+    REVIEW: '例如：支付模块方案评审会',
+    WEEKLY: '例如：研发组第 12 周周会',
+    ONE_ON_ONE: '例如：与李四的季度 1:1',
+    RETRO: '例如：双十一活动复盘会'
+  };
+
   const state = {
     view: 'meetings',
     users: [],
@@ -486,6 +502,10 @@
         </div>
       </div>`).join('');
 
+    const sectionMore = (tab, count) => count > 0
+      ? `<div class="section-more"><button class="btn sm ghost" data-act="go-todos" data-tab="${tab}">查看全部 ${count} 条</button></div>`
+      : '';
+
     const meetingRows = later.map((m) => {
       const na = nextAction(m, null);
       return `
@@ -540,8 +560,8 @@
         <div class="doc-layout">
           <div class="doc-body">
             ${docSection('壹', '今日议程', `<div class="timeline">${timelineHtml}</div>${upcomingHtml}`)}
-            ${docSection('贰', '待我处理', todoRows || '<div class="empty">没有待处理的任务</div>')}
-            ${docSection('叁', '我发起的待确认', draftRows || '<div class="empty">没有待确认的草稿</div>')}
+            ${docSection('贰', '待我处理', (todoRows || '<div class="empty">没有待处理的任务</div>') + sectionMore('mine', myTodos.length))}
+            ${docSection('叁', '我发起的待确认', (draftRows || '<div class="empty">没有待确认的草稿</div>') + sectionMore('draft', drafts.length))}
             ${docSection('肆', '接下来', meetingRows || '<div class="empty">没有需要推进的会议</div>')}
           </div>
           <aside class="doc-margin">
@@ -768,6 +788,15 @@
     refresh();
   }
 
+  /** 上传完成后预选刚上传的文件，再交给批量预检；只影响当前文件列表 */
+  function setFileSelection(ids) {
+    const selected = new Set((ids || []).map(Number));
+    const boxes = $$('#fileCard input[data-file-id]');
+    boxes.forEach((b) => { b.checked = selected.has(Number(b.dataset.fileId)); });
+    const selectAll = $('#fileSelectAll');
+    if (selectAll) selectAll.checked = boxes.length > 0 && boxes.every((b) => b.checked);
+  }
+
   function bindFileInput() {
     const input = $('#fileInputMulti');
     if (!input) return;
@@ -782,17 +811,27 @@
   async function doUploadFiles(files) {
     const meeting = state.meeting;
     if (!meeting) return;
+    const canBatch = ['FINISHED', 'MINUTES_PENDING'].includes(meeting.status);
     try {
       showUploadProgress(0);
       const r = await uploadFiles(meeting.id, files);
       toast('已上传 ' + r.count + ' 个文件');
-      const autoParse = ['FINISHED', 'MINUTES_PENDING'].includes(meeting.status)
-        && r.ids && r.ids.length === 1;
+      const uploadedIds = (r.ids || []).map(Number);
+      const autoParse = canBatch && uploadedIds.length === 1;
       await openMeeting(meeting.id);
-      if (autoParse && r.ids && r.ids.length) {
-        await doParseFile(r.ids[0], true);
-      } else if (r.ids && r.ids.length > 1) {
-        toast('请勾选文件后点「批量整理纪要」，一次生成统一纪要');
+      if (autoParse) {
+        await doParseFile(uploadedIds[0], true);
+      } else if (uploadedIds.length > 1) {
+        // 多文件上传后直接进入批量预检，并把刚上传的文件预选好，少一次手动勾选
+        setFileSelection(uploadedIds);
+        if (canBatch) {
+          await openBatchParseModal(uploadedIds);
+        } else {
+          toast('已预选刚上传的 ' + uploadedIds.length + ' 个文件；结束会议后可批量整理');
+        }
+      } else if (uploadedIds.length === 1) {
+        setFileSelection(uploadedIds);
+        toast('文件已就绪；结束会议后可点「整理」生成纪要');
       } else {
         toast('文件已就绪；结束会议后可点「整理」生成纪要');
       }
@@ -1103,9 +1142,9 @@
     return $$('#fileCard input[data-file-id]:checked').map((x) => Number(x.dataset.fileId));
   }
 
-  async function openBatchParseModal() {
+  async function openBatchParseModal(presetIds) {
     if (!state.meeting) return;
-    const ids = selectedFileIds();
+    const ids = (presetIds && presetIds.length ? presetIds : selectedFileIds()).map(Number);
     if (!ids.length) {
       toast('请先勾选要整理的文件');
       return;
@@ -1849,11 +1888,11 @@
 
   function scheduleTaskDismiss(t) {
     if (t.removeTimer) clearTimeout(t.removeTimer);
-    // 结果卡片保留两分钟方便跨页面查看，也可点 × 立即关闭
+    // 结果卡片保留十分钟，方便跨页面查看；仍可点 × 立即关闭
     t.removeTimer = setTimeout(() => {
       if (state.tasks.get(t.taskNo) === t) state.tasks.delete(t.taskNo);
       renderTaskDock();
-    }, 120000);
+    }, 600000);
   }
 
   function dismissTask(taskNo) {
@@ -2096,7 +2135,9 @@
   function openMeetingModal(meeting = null) {
     const editing = !!meeting;
     const m = meeting || {};
-    const selectedDept = m.deptId == null ? '' : String(m.deptId);
+    const selectedDept = m.deptId == null
+      ? String(user.deptId == null ? '' : user.deptId)
+      : String(m.deptId);
     const deptOptions = state.depts.map((d) => {
       const selected = selectedDept && String(d.id) === selectedDept ? ' selected' : '';
       return `<option value="${d.id}"${selected}>${'　'.repeat(d.level)}${esc(d.name)}</option>`;
@@ -2106,21 +2147,31 @@
       const checked = editing
         ? checkedIds.has(Number(u.id))
         : ['zhangsan', 'lisi', 'wangwu'].includes(u.account);
-      return `<label><input type="checkbox" value="${u.id}"${checked ? ' checked' : ''}>${esc(u.name)}<span class="muted"> ${esc(u.deptName || '')}</span></label>`;
+      return `<label data-dept-id="${u.deptId == null ? '' : u.deptId}"><input type="checkbox" value="${u.id}"${checked ? ' checked' : ''}>${esc(u.name)}<span class="muted"> ${esc(u.deptName || '')}</span></label>`;
     }).join('');
     const startValue = m.startTime ? toLocalInput(m.startTime) : localDateTimeValue();
 
     modal(editing ? '编辑会议信息' : '新建会议', `
-      <div class="field"><label>会议标题</label><input id="fTitle" placeholder="例如：登录模块进度会" value="${esc(m.title || '')}"></div>
+      <div class="field"><label>会议标题</label><input id="fTitle" placeholder="${esc(TEMPLATE_TITLE_HINT[m.templateType] || TEMPLATE_TITLE_HINT.GENERAL)}" value="${esc(m.title || '')}"></div>
       <div class="field"><label>归属部门</label><select id="fDept">${deptOptions}</select></div>
       <div class="field"><label>会议模板</label>
         <select id="fTemplate">${Object.entries(MEETING_TEMPLATES).map(([k, v]) =>
           `<option value="${k}"${(m.templateType || 'GENERAL') === k ? ' selected' : ''}>${v[0]} · ${v[1]}</option>`).join('')}</select>
       </div>
+      <div class="template-focus" id="templateFocus"></div>
+      <div class="form-hint" id="templateHint"></div>
       <div class="field"><label>开始时间</label><input id="fStart" type="datetime-local" value="${startValue}"></div>
       <div class="form-hint">结束时间不用填写：点「结束会议」时会自动记录实际结束时间。</div>
       <div class="field"><label>会议地点</label><input id="fLoc" maxlength="128" placeholder="例如：3F 会议室" value="${esc(m.location || '')}"></div>
-      <div class="field"><label>参会人</label><div class="checks">${checks || '<span class="muted">暂无员工</span>'}</div></div>
+      <div class="field">
+        <label>参会人 <span class="muted" id="participantCount"></span></label>
+        <div class="checks-tools">
+          <button type="button" class="text-btn" data-participant="all">全选</button>
+          <button type="button" class="text-btn" data-participant="none">清空</button>
+          <button type="button" class="text-btn" data-participant="dept">本部门</button>
+        </div>
+        <div class="checks">${checks || '<span class="muted">暂无员工</span>'}</div>
+      </div>
     `, async () => {
       const title = $('#fTitle').value.trim();
       if (!title) throw new Error('请填写会议标题');
@@ -2146,6 +2197,64 @@
         await openMeeting(newId);
       }
     }, editing ? '保存' : '创建');
+    bindMeetingFormControls();
+  }
+
+  /** 模板选择器下方的“助理会提取什么”，以及参会人快捷勾选 */
+  function templateFocusHtml(type) {
+    const key = MEETING_TEMPLATES[type] ? type : 'GENERAL';
+    const label = MEETING_TEMPLATES[key][0];
+    const desc = MEETING_TEMPLATES[key][1];
+    const focus = TEMPLATE_FOCUS[key] || TEMPLATE_FOCUS.GENERAL;
+    return `<div class="template-focus-head"><b>AI 提取重点</b><span>${esc(label)}</span></div>
+      <div class="template-focus-chips">${focus.map((x) => `<span>${esc(x)}</span>`).join('')}</div>
+      <div class="template-focus-note">${esc(desc)}；纪要将按此结构生成草稿，发布前可人工修改。</div>`;
+  }
+
+  function syncMeetingTemplatePreview() {
+    const select = $('#fTemplate');
+    if (!select) return;
+    const type = MEETING_TEMPLATES[select.value] ? select.value : 'GENERAL';
+    const focus = TEMPLATE_FOCUS[type] || TEMPLATE_FOCUS.GENERAL;
+    const box = $('#templateFocus');
+    if (box) box.innerHTML = templateFocusHtml(type);
+    const hint = $('#templateHint');
+    if (hint) {
+      hint.textContent = '助理会先产出纪要草稿：' + focus.join('、') + '。发布会通知参会人，必须人工确认。';
+    }
+    const title = $('#fTitle');
+    if (title) title.placeholder = TEMPLATE_TITLE_HINT[type] || TEMPLATE_TITLE_HINT.GENERAL;
+  }
+
+  function bindMeetingFormControls() {
+    const select = $('#fTemplate');
+    if (select) {
+      select.onchange = syncMeetingTemplatePreview;
+      syncMeetingTemplatePreview();
+    }
+    const boxes = $$('#modalRoot .checks input[type="checkbox"]');
+    const count = $('#participantCount');
+    const refreshCount = () => {
+      if (!count) return;
+      count.textContent = boxes.length ? '已选 ' + boxes.filter((b) => b.checked).length + ' 人' : '';
+    };
+    boxes.forEach((b) => { b.onchange = refreshCount; });
+    $$('#modalRoot [data-participant]').forEach((btn) => {
+      btn.onclick = () => {
+        const mode = btn.dataset.participant;
+        const deptId = Number($('#fDept') && $('#fDept').value ? $('#fDept').value : (user.deptId || 0));
+        boxes.forEach((b) => {
+          if (mode === 'all') b.checked = true;
+          else if (mode === 'none') b.checked = false;
+          else {
+            const label = b.closest('label');
+            b.checked = !!deptId && Number(label && label.dataset.deptId) === deptId;
+          }
+        });
+        refreshCount();
+      };
+    });
+    refreshCount();
   }
 
   function topicEditorRow(t = {}, index = 0) {
@@ -3758,7 +3867,8 @@
           confirmDanger('发布纪要', publishMsg, async () => {
             await api('/api/minutes/' + id + '/publish?userId=' + user.id, { method: 'POST' });
             toast('纪要已发布，参会人已收到通知');
-            await openMeeting(state.meeting.id);
+            // 发布成功即把组织者带到待办确认区，避免还要自己往下找
+            await openMeeting(state.meeting.id, { type: 'todos' });
           }, '确认发布');
           break;
         }
@@ -3838,7 +3948,11 @@
           break;
         case 'go-todos': {
           const fromDetail = state.view === 'detail' && state.meeting;
-          if (fromDetail) {
+          const targetTab = el.dataset.tab;
+          if (targetTab) {
+            state.todoTab = targetTab;
+            state.todoMeeting = null;
+          } else if (fromDetail) {
             state.todoTab = isManagerUser() ? 'all' : 'mine';
             state.todoMeeting = state.meeting.id;
           } else {
