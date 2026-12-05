@@ -1031,6 +1031,7 @@
       recorder.start(1000);
       state.recording.timer = setInterval(renderRecBar, 1000);
       renderRecBar();
+      refreshMeetingActions();
       toast('已开始录音');
     } catch (e) {
       toast('无法访问麦克风：' + (e.message || '请检查浏览器权限'), 'err');
@@ -1059,6 +1060,7 @@
     const blob = new Blob(r.chunks, { type: r.mime });
     state.recording = null;
     renderRecBar();
+    refreshMeetingActions();
     if (upload && blob.size > 0) {
       await uploadRecording(blob, r.meetingId, r.mime);
     } else {
@@ -1352,6 +1354,12 @@
     modal(title, `<div class="confirm-body">${esc(message)}</div>`, onOk, okText);
   }
 
+  function refreshMeetingActions() {
+    const bar = document.querySelector('.actionbar');
+    if (!bar || !state.meeting) return;
+    bar.innerHTML = meetingActions(state.meeting, state.minutes);
+  }
+
   function meetingActions(m, minutes) {
     const main = nextAction(m, minutes);
     let html = '';
@@ -1387,7 +1395,7 @@
     if (m.status === 'ONGOING' && canEditMeeting(m)) {
       const recordingThis = state.recording && Number(state.recording.meetingId) === Number(m.id);
       html += recordingThis
-        ? `<button class="btn danger" data-act="record-stop" data-id="${m.id}">停止录音</button>`
+        ? `<button class="btn danger recording" data-act="record-stop" data-id="${m.id}" title="点击停止并保存录音"><span class="rec-dot" aria-hidden="true"></span>正在录音</button>`
         : `<button class="btn" data-act="record-start" data-id="${m.id}">开始录音</button>`;
     }
     if (more.length) {
@@ -3818,7 +3826,9 @@
           await startRecording(id);
           break;
         case 'record-stop':
-          await stopRecording(true);
+          if (!state.recording) break;
+          confirmDanger('停止录音', '停止后会保存这段录音并上传，确认停止？',
+            async () => { await stopRecording(true); }, '停止并保存');
           break;
         case 'file-filter':
           state.fileFilter.category = el.dataset.category || '';
