@@ -7,6 +7,7 @@ import com.zhanshuihua.meeting.minutes.dto.MinutesForm;
 import com.zhanshuihua.meeting.minutes.entity.MeetingMinutes;
 import com.zhanshuihua.meeting.minutes.service.MinutesService;
 import com.zhanshuihua.meeting.minutes.service.MinutesSummaryAiService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -46,20 +47,20 @@ public class MinutesController {
      * 手动纪要编辑器专用：根据摘要生成议题和决策，不落库，由用户确认后保存。
      */
     @PostMapping("/ai/extract")
-    public Result<MinutesExtractResult> extract(@RequestBody MinutesAiExtractForm form,
+    public Result<MinutesExtractResult> extract(@RequestBody @Valid MinutesAiExtractForm form,
                                                 @RequestParam Long userId) {
         minutesService.assertCanExtract(form.getMeetingId(), userId);
         return Result.ok(minutesSummaryAiService.extract(form.getMeetingId(), form.getSummary()));
     }
 
     @PostMapping
-    public Result<Long> create(@RequestBody MinutesForm form,
+    public Result<Long> create(@RequestBody @Valid MinutesForm form,
                                @RequestParam Long userId) {
         return Result.ok(minutesService.createManual(form, userId));
     }
 
     @PutMapping("/{id}")
-    public Result<Void> update(@PathVariable Long id, @RequestBody MinutesForm form,
+    public Result<Void> update(@PathVariable Long id, @RequestBody @Valid MinutesForm form,
                                @RequestParam Long userId) {
         minutesService.update(id, form, userId);
         return Result.ok();

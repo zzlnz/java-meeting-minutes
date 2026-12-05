@@ -65,23 +65,23 @@ public class MinutesService {
         validateAndNormalize(form);
         List<TodoForm> todos = parseManualTodos(form.getTodos(), meeting);
 
-        MeetingMinutes m = newMeetingMinutes(form.getMeetingId(), userId);
-        m.setSource("MANUAL");
-        m.setSummary(form.getSummary());
-        m.setTopics(form.getTopics());
-        m.setDecisions(form.getDecisions());
-        minutesMapper.insert(m);
-        syncManualTodos(m.getId(), form.getMeetingId(), userId, todos);
+        MeetingMinutes minutes = newMeetingMinutes(form.getMeetingId(), userId);
+        minutes.setSource("MANUAL");
+        minutes.setSummary(form.getSummary());
+        minutes.setTopics(form.getTopics());
+        minutes.setDecisions(form.getDecisions());
+        minutesMapper.insert(minutes);
+        syncManualTodos(minutes.getId(), form.getMeetingId(), userId, todos);
 
         // 已经存在正式版本时，新版本草稿不把会议打回“纪要待确认”
         if (!hasPublished(form.getMeetingId())) {
             meetingService.markMinutesPending(form.getMeetingId());
         }
-        auditService.record(userId, "MINUTES", "CREATE", m.getId(), "手工创建纪要");
+        auditService.record(userId, "MINUTES", "CREATE", minutes.getId(), "手工创建纪要");
         if (Boolean.TRUE.equals(form.getPublishNow())) {
-            publish(m.getId(), userId);
+            publish(minutes.getId(), userId);
         }
-        return m.getId();
+        return minutes.getId();
     }
 
     /** AI 流水线跑完后落草稿，不直接发布 */
@@ -94,26 +94,26 @@ public class MinutesService {
                             List<BatchSourceFile> sourceFiles,
                             List<AiMinutesJson.Conflict> conflicts,
                             String batchTaskNo) {
-        MeetingMinutes m = newMeetingMinutes(meetingId, 1L);
-        m.setSource("AI");
-        m.setSummary(normalized.getSummary());
-        m.setBatchTaskNo(batchTaskNo);
+        MeetingMinutes minutes = newMeetingMinutes(meetingId, 1L);
+        minutes.setSource("AI");
+        minutes.setSummary(normalized.getSummary());
+        minutes.setBatchTaskNo(batchTaskNo);
         try {
-            m.setTopics(objectMapper.writeValueAsString(normalized.getTopics()));
-            m.setDecisions(objectMapper.writeValueAsString(normalized.getDecisions()));
+            minutes.setTopics(objectMapper.writeValueAsString(normalized.getTopics()));
+            minutes.setDecisions(objectMapper.writeValueAsString(normalized.getDecisions()));
             if (sourceFiles != null) {
-                m.setSourceFiles(objectMapper.writeValueAsString(sourceFiles));
+                minutes.setSourceFiles(objectMapper.writeValueAsString(sourceFiles));
             }
             if (conflicts != null) {
-                m.setConflicts(objectMapper.writeValueAsString(conflicts));
+                minutes.setConflicts(objectMapper.writeValueAsString(conflicts));
             }
         } catch (Exception e) {
             throw new BizException("纪要序列化失败");
         }
-        minutesMapper.insert(m);
+        minutesMapper.insert(minutes);
         log.info("AI 纪要草稿已落库 minutesId={} meetingId={} taskId={} batch={}",
-                m.getId(), meetingId, taskId, batchTaskNo);
-        return m.getId();
+                minutes.getId(), meetingId, taskId, batchTaskNo);
+        return minutes.getId();
     }
 
     public MeetingMinutes latest(Long meetingId) {
@@ -143,29 +143,29 @@ public class MinutesService {
     }
 
     public MeetingMinutes get(Long id) {
-        MeetingMinutes m = minutesMapper.selectById(id);
-        if (m == null) {
+        MeetingMinutes minutes = minutesMapper.selectById(id);
+        if (minutes == null) {
             throw new BizException(404, "纪要不存在");
         }
-        return m;
+        return minutes;
     }
 
     @Transactional(rollbackFor = Exception.class)
     public void update(Long id, MinutesForm form, Long userId) {
-        MeetingMinutes m = get(id);
-        Meeting meeting = meetingService.getMeeting(m.getMeetingId());
-        checkManagePermission(meeting, m.getCreatedBy(), userId);
-        if ("PUBLISHED".equals(m.getConfirmStatus())) {
+        MeetingMinutes minutes = get(id);
+        Meeting meeting = meetingService.getMeeting(minutes.getMeetingId());
+        checkManagePermission(meeting, minutes.getCreatedBy(), userId);
+        if ("PUBLISHED".equals(minutes.getConfirmStatus())) {
             throw new BizException("已发布的纪要不能再改，请新建版本");
         }
         validateAndNormalize(form);
         List<TodoForm> todos = form.getTodos() == null ? null : parseManualTodos(form.getTodos(), meeting);
-        m.setSummary(form.getSummary());
-        m.setTopics(form.getTopics());
-        m.setDecisions(form.getDecisions());
-        minutesMapper.updateById(m);
+        minutes.setSummary(form.getSummary());
+        minutes.setTopics(form.getTopics());
+        minutes.setDecisions(form.getDecisions());
+        minutesMapper.updateById(minutes);
         if (todos != null) {
-            syncManualTodos(m.getId(), m.getMeetingId(), userId, todos);
+            syncManualTodos(minutes.getId(), minutes.getMeetingId(), userId, todos);
         }
         auditService.record(userId, "MINUTES", "UPDATE", id, "编辑纪要");
         if (Boolean.TRUE.equals(form.getPublishNow())) {
@@ -175,10 +175,10 @@ public class MinutesService {
 
     @Transactional(rollbackFor = Exception.class)
     public void publish(Long id, Long userId) {
-        MeetingMinutes m = get(id);
-        Meeting meeting = meetingService.getMeeting(m.getMeetingId());
-        checkManagePermission(meeting, m.getCreatedBy(), userId);
-        if ("PUBLISHED".equals(m.getConfirmStatus())) {
+        MeetingMinutes minutes = get(id);
+        Meeting meeting = meetingService.getMeeting(minutes.getMeetingId());
+        checkManagePermission(meeting, minutes.getCreatedBy(), userId);
+        if ("PUBLISHED".equals(minutes.getConfirmStatus())) {
             throw new BizException("纪要已发布");
         }
         if ("CANCELLED".equals(meeting.getStatus())) {
@@ -187,29 +187,29 @@ public class MinutesService {
         if (!Set.of("FINISHED", "MINUTES_PENDING", "PUBLISHED").contains(meeting.getStatus())) {
             throw new BizException(409, "请先结束会议再发布纪要");
         }
-        if (!StringUtils.hasText(m.getSummary())) {
+        if (!StringUtils.hasText(minutes.getSummary())) {
             throw new BizException("纪要摘要为空，不能发布");
         }
-        m.setConfirmStatus("PUBLISHED");
-        m.setPublishedBy(userId);
-        m.setPublishedAt(LocalDateTime.now());
-        minutesMapper.updateById(m);
+        minutes.setConfirmStatus("PUBLISHED");
+        minutes.setPublishedBy(userId);
+        minutes.setPublishedAt(LocalDateTime.now());
+        minutesMapper.updateById(minutes);
 
-        meetingService.markPublished(m.getMeetingId());
+        meetingService.markPublished(minutes.getMeetingId());
         Set<Long> recipients = new LinkedHashSet<>();
         // 发起人也收一份发布回执，避免组织者看不到自己主持会议的结果
         if (meeting.getOrganizerId() != null) {
             recipients.add(meeting.getOrganizerId());
         }
-        meetingService.participantUsers(m.getMeetingId()).forEach(u -> recipients.add(u.getId()));
+        meetingService.participantUsers(minutes.getMeetingId()).forEach(user -> recipients.add(user.getId()));
         recipients.forEach(uid ->
                 notifyService.send(uid, "MINUTES_PUBLISHED",
                         "纪要与待办已发布",
-                        "会议纪要 #" + m.getId() + " 已发布，请查看待办",
-                        "MINUTES", m.getId()));
+                        "会议纪要 #" + minutes.getId() + " 已发布，请查看待办",
+                        "MINUTES", minutes.getId()));
 
         auditService.record(userId, "MINUTES", "PUBLISH", id, "发布纪要");
-        log.info("纪要发布 id={} meetingId={}", id, m.getMeetingId());
+        log.info("纪要发布 id={} meetingId={}", id, minutes.getMeetingId());
     }
 
     private void syncManualTodos(Long minutesId, Long meetingId, Long userId, List<TodoForm> todos) {
@@ -245,7 +245,7 @@ public class MinutesService {
         if (meeting.getOrganizerId() != null) {
             assigneeIds.add(meeting.getOrganizerId());
         }
-        meetingService.participantUsers(meeting.getId()).forEach(u -> assigneeIds.add(u.getId()));
+        meetingService.participantUsers(meeting.getId()).forEach(user -> assigneeIds.add(user.getId()));
 
         for (JsonNode item : root) {
             if (!item.isObject()) {
@@ -313,11 +313,11 @@ public class MinutesService {
     }
 
     private void checkManagePermission(Meeting meeting, Long createdBy, Long userId) {
-        SysUser op = userId == null ? null : userMapper.selectById(userId);
-        if (op == null) {
+        SysUser operator = userId == null ? null : userMapper.selectById(userId);
+        if (operator == null) {
             throw new BizException(401, "操作人不存在");
         }
-        boolean admin = "ADMIN".equals(op.getRole());
+        boolean admin = "ADMIN".equals(operator.getRole());
         boolean organizer = Objects.equals(meeting.getOrganizerId(), userId);
         boolean creator = createdBy != null && Objects.equals(createdBy, userId);
         if (!admin && !organizer && !creator) {
@@ -404,12 +404,12 @@ public class MinutesService {
     }
 
     private MeetingMinutes newMeetingMinutes(Long meetingId, Long userId) {
-        MeetingMinutes m = new MeetingMinutes();
-        m.setMeetingId(meetingId);
-        m.setVersion(nextVersion(meetingId));
-        m.setConfirmStatus("DRAFT");
-        m.setCreatedBy(userId);
-        return m;
+        MeetingMinutes minutes = new MeetingMinutes();
+        minutes.setMeetingId(meetingId);
+        minutes.setVersion(nextVersion(meetingId));
+        minutes.setConfirmStatus("DRAFT");
+        minutes.setCreatedBy(userId);
+        return minutes;
     }
 
     private int nextVersion(Long meetingId) {
@@ -421,9 +421,9 @@ public class MinutesService {
     }
 
     /** 预留给前端渲染：把 JSON 字符串转回对象 */
-    public AiMinutesJson parseForView(MeetingMinutes m) {
+    public AiMinutesJson parseForView(MeetingMinutes minutes) {
         AiMinutesJson json = new AiMinutesJson();
-        json.setSummary(m.getSummary());
+        json.setSummary(minutes.getSummary());
         return json;
     }
 }

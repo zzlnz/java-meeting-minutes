@@ -23,15 +23,13 @@ spring:
     time-zone: Asia/Shanghai
 
 mybatis-plus:
+  mapper-locations: classpath*:/mapper/**/*.xml
   configuration:
     map-underscore-to-camel-case: true
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
   global-config:
     db-config:
       id-type: auto
-      logic-delete-field: deleted
-      logic-delete-value: 1
-      logic-not-delete-value: 0
 
 meeting:
   upload-dir: ./uploads
@@ -62,3 +60,9 @@ logging:
   level:
     com.zhanshuihua.meeting: info
     com.zhanshuihua.meeting.ai: debug
+    com.zhanshuihua.meeting.meeting.mapper: debug
+    com.zhanshuihua.meeting.todo.mapper: debug
+    com.zhanshuihua.meeting.file.mapper: debug
+    com.zhanshuihua.meeting.minutes.mapper: debug
+    com.zhanshuihua.meeting.notify.mapper: debug
+    com.zhanshuihua.meeting.org.mapper: debug

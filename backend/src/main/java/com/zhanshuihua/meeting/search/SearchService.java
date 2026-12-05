@@ -36,14 +36,14 @@ public class SearchService {
                 "SELECT id, title, status, start_time AS startTime FROM meeting "
                         + "WHERE title LIKE ? ORDER BY start_time DESC LIMIT ?",
                 (rs, i) -> {
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("type", "meeting");
-                    m.put("id", rs.getLong("id"));
-                    m.put("meetingId", rs.getLong("id"));
-                    m.put("title", rs.getString("title"));
-                    m.put("status", rs.getString("status"));
-                    m.put("time", rs.getString("startTime"));
-                    return m;
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("type", "meeting");
+                    item.put("id", rs.getLong("id"));
+                    item.put("meetingId", rs.getLong("id"));
+                    item.put("title", rs.getString("title"));
+                    item.put("status", rs.getString("status"));
+                    item.put("time", rs.getString("startTime"));
+                    return item;
                 }, like, size));
 
         data.put("minutes", jdbc.query(
@@ -52,14 +52,14 @@ public class SearchService {
                         + "WHERE mm.summary LIKE ? OR mm.topics LIKE ? OR mm.decisions LIKE ? "
                         + "ORDER BY mm.updated_at DESC LIMIT ?",
                 (rs, i) -> {
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("type", "minutes");
-                    m.put("id", rs.getLong("id"));
-                    m.put("meetingId", rs.getLong("meeting_id"));
-                    m.put("title", rs.getString("title"));
-                    m.put("snippet", snippet(rs.getString("summary"), kw));
-                    m.put("status", rs.getString("confirm_status"));
-                    return m;
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("type", "minutes");
+                    item.put("id", rs.getLong("id"));
+                    item.put("meetingId", rs.getLong("meeting_id"));
+                    item.put("title", rs.getString("title"));
+                    item.put("snippet", snippet(rs.getString("summary"), kw));
+                    item.put("status", rs.getString("confirm_status"));
+                    return item;
                 }, like, like, like, size));
 
         data.put("todos", jdbc.query(
@@ -67,15 +67,15 @@ public class SearchService {
                         + "FROM todo_item t LEFT JOIN meeting m ON m.id = t.meeting_id "
                         + "WHERE t.content LIKE ? ORDER BY t.updated_at DESC LIMIT ?",
                 (rs, i) -> {
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("type", "todo");
-                    m.put("id", rs.getLong("id"));
-                    m.put("meetingId", rs.getObject("meeting_id"));
-                    m.put("title", rs.getString("title"));
-                    m.put("snippet", rs.getString("content"));
-                    m.put("status", rs.getString("status"));
-                    m.put("dispatchStatus", rs.getString("dispatch_status"));
-                    return m;
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("type", "todo");
+                    item.put("id", rs.getLong("id"));
+                    item.put("meetingId", rs.getObject("meeting_id"));
+                    item.put("title", rs.getString("title"));
+                    item.put("snippet", rs.getString("content"));
+                    item.put("status", rs.getString("status"));
+                    item.put("dispatchStatus", rs.getString("dispatch_status"));
+                    return item;
                 }, like, size));
 
         data.put("files", jdbc.query(
@@ -83,14 +83,14 @@ public class SearchService {
                         + "FROM meeting_file f JOIN meeting m ON m.id = f.meeting_id "
                         + "WHERE f.content LIKE ? ORDER BY f.updated_at DESC LIMIT ?",
                 (rs, i) -> {
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("type", "file");
-                    m.put("id", rs.getLong("id"));
-                    m.put("meetingId", rs.getLong("meeting_id"));
-                    m.put("title", rs.getString("original_name"));
-                    m.put("meetingTitle", rs.getString("title"));
-                    m.put("snippet", snippet(rs.getString("content"), kw));
-                    return m;
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("type", "file");
+                    item.put("id", rs.getLong("id"));
+                    item.put("meetingId", rs.getLong("meeting_id"));
+                    item.put("title", rs.getString("original_name"));
+                    item.put("meetingTitle", rs.getString("title"));
+                    item.put("snippet", snippet(rs.getString("content"), kw));
+                    return item;
                 }, like, size));
 
         return data;

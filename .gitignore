@@ -47,3 +47,7 @@ artifacts/
 
 # 本地 Agent 分享/缓存产物
 .trae-html-share-packages/
+.workbuddy-ai/
+
+# 项目自身归档备份（约 132MB，内容可由源码与 Git 历史重建）
+/javaee期末大作业.zip

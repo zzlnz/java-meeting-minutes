@@ -40,17 +40,17 @@ public class AiTaskScheduler {
                 .in(AiTask::getStatus, RUNNING)
                 .isNotNull(AiTask::getUpdatedAt)
                 .lt(AiTask::getUpdatedAt, deadline));
-        for (AiTask t : stuck) {
+        for (AiTask task : stuck) {
             String msg = "任务超时（超过 " + TIMEOUT_MINUTES + " 分钟无进展），请重试";
-            t.setStatus("FAILED");
-            t.setErrorMsg(msg);
-            t.setFinishedAt(LocalDateTime.now());
-            t.setCurrentFile(null);
-            taskMapper.updateById(t);
+            task.setStatus("FAILED");
+            task.setErrorMsg(msg);
+            task.setFinishedAt(LocalDateTime.now());
+            task.setCurrentFile(null);
+            taskMapper.updateById(task);
 
-            if (t.getBatchTotal() != null && t.getBatchTotal() > 0) {
+            if (task.getBatchTotal() != null && task.getBatchTotal() > 0) {
                 List<AiBatchItem> items = batchItemMapper.selectList(Wrappers.<AiBatchItem>lambdaQuery()
-                        .eq(AiBatchItem::getBatchTaskNo, t.getTaskNo()));
+                        .eq(AiBatchItem::getBatchTaskNo, task.getTaskNo()));
                 for (AiBatchItem item : items) {
                     if ("SUCCESS".equals(item.getStatus())) {
                         continue;
@@ -66,11 +66,11 @@ public class AiTaskScheduler {
                 }
             } else {
                 fileMapper.update(null, Wrappers.<MeetingFile>lambdaUpdate()
-                        .eq(MeetingFile::getTaskNo, t.getTaskNo())
+                        .eq(MeetingFile::getTaskNo, task.getTaskNo())
                         .set(MeetingFile::getParseStatus, "FAILED")
                         .set(MeetingFile::getErrorMsg, msg));
             }
-            log.warn("回收超时 AI 任务 taskNo={} updatedAt={}", t.getTaskNo(), t.getUpdatedAt());
+            log.warn("回收超时 AI 任务 taskNo={} updatedAt={}", task.getTaskNo(), task.getUpdatedAt());
         }
     }
 }

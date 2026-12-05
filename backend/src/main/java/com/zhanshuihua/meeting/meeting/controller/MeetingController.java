@@ -44,34 +44,36 @@ public class MeetingController {
 
     @PostMapping
     public Result<Long> create(@RequestBody @Valid MeetingForm form,
-                               @RequestParam(required = false) Long organizerId) {
+                               @RequestParam Long organizerId) {
         return Result.ok(meetingService.create(form, organizerId));
     }
 
     @PutMapping("/{id}")
     public Result<Void> update(@PathVariable Long id, @RequestBody @Valid MeetingForm form,
-                               @RequestParam(required = false) Long userId) {
+                               @RequestParam Long userId) {
         meetingService.update(id, form, userId);
         return Result.ok();
     }
 
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id,
-                               @RequestParam(required = false) Long operatorId) {
+                               @RequestParam Long operatorId) {
         meetingService.delete(id, operatorId);
         return Result.ok();
     }
 
     @PostMapping("/{id}/status")
     public Result<Void> changeStatus(@PathVariable Long id, @RequestParam String status,
-                                     @RequestParam(required = false) Long operatorId) {
+                                     @RequestParam Long operatorId) {
         meetingService.changeStatus(id, status, operatorId);
         return Result.ok();
     }
 
     @PostMapping("/{id}/upload")
-    public Result<Map<String, Object>> upload(@PathVariable Long id, @RequestParam("file") MultipartFile file) {
-        return Result.ok(meetingService.upload(id, file));
+    public Result<Map<String, Object>> upload(@PathVariable Long id,
+                                              @RequestParam("file") MultipartFile file,
+                                              @RequestParam Long operatorId) {
+        return Result.ok(meetingService.upload(id, file, operatorId));
     }
 
     @GetMapping("/{id}/transcript")

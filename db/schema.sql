@@ -196,6 +196,7 @@ CREATE TABLE IF NOT EXISTS notify_message (
   read_at    DATETIME     NULL,
   created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
+  UNIQUE KEY uk_user_type_biz (user_id, type, biz_id),
   KEY idx_user_read (user_id, read_flag)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='站内信';
 

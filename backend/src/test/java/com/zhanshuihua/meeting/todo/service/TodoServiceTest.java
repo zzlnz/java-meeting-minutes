@@ -55,21 +55,21 @@ class TodoServiceTest {
     @Test
     @DisplayName("负责人可以接单")
     void assigneeCanAccept() {
-        TodoItem t = todo("PENDING", "DISPATCHED", 2L, 1L);
-        when(todoMapper.selectById(1L)).thenReturn(t);
+        TodoItem todo = todo("PENDING", "DISPATCHED", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(todo);
         when(userMapper.selectById(2L)).thenReturn(user(2L, "EMPLOYEE"));
 
         service.changeStatus(1L, "ACCEPTED", 2L);
 
-        assertEquals("ACCEPTED", t.getStatus());
-        verify(todoMapper).updateById(t);
+        assertEquals("ACCEPTED", todo.getStatus());
+        verify(todoMapper).updateById(todo);
     }
 
     @Test
     @DisplayName("非负责人不能接单")
     void nonAssigneeCannotAccept() {
-        TodoItem t = todo("PENDING", "DISPATCHED", 2L, 1L);
-        when(todoMapper.selectById(1L)).thenReturn(t);
+        TodoItem todo = todo("PENDING", "DISPATCHED", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(todo);
         when(userMapper.selectById(3L)).thenReturn(user(3L, "EMPLOYEE"));
 
         BizException ex = assertThrows(BizException.class,
@@ -81,21 +81,21 @@ class TodoServiceTest {
     @Test
     @DisplayName("完成任务写入完成时间")
     void completingWritesDoneAt() {
-        TodoItem t = todo("DOING", "DISPATCHED", 2L, 1L);
-        when(todoMapper.selectById(1L)).thenReturn(t);
+        TodoItem todo = todo("DOING", "DISPATCHED", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(todo);
         when(userMapper.selectById(2L)).thenReturn(user(2L, "EMPLOYEE"));
 
         service.changeStatus(1L, "DONE", 2L);
 
-        assertEquals("DONE", t.getStatus());
-        assertNotNull(t.getDoneAt());
+        assertEquals("DONE", todo.getStatus());
+        assertNotNull(todo.getDoneAt());
     }
 
     @Test
     @DisplayName("非法流转被拒绝")
     void illegalTransitionRejected() {
-        TodoItem t = todo("PENDING", "DISPATCHED", 2L, 1L);
-        when(todoMapper.selectById(1L)).thenReturn(t);
+        TodoItem todo = todo("PENDING", "DISPATCHED", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(todo);
         when(userMapper.selectById(2L)).thenReturn(user(2L, "EMPLOYEE"));
 
         BizException ex = assertThrows(BizException.class,
@@ -108,8 +108,8 @@ class TodoServiceTest {
     @Test
     @DisplayName("待确认草稿不能直接改执行状态")
     void draftCannotChangeExecutionStatus() {
-        TodoItem t = todo("PENDING", "DRAFT", 2L, 1L);
-        when(todoMapper.selectById(1L)).thenReturn(t);
+        TodoItem todo = todo("PENDING", "DRAFT", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(todo);
 
         BizException ex = assertThrows(BizException.class,
                 () -> service.changeStatus(1L, "ACCEPTED", 2L));
@@ -120,20 +120,20 @@ class TodoServiceTest {
     @Test
     @DisplayName("创建人可以取消待办")
     void creatorCanCancel() {
-        TodoItem t = todo("PENDING", "DISPATCHED", 2L, 1L);
-        when(todoMapper.selectById(1L)).thenReturn(t);
+        TodoItem todo = todo("PENDING", "DISPATCHED", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(todo);
         when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
 
         service.changeStatus(1L, "CANCELLED", 1L);
 
-        assertEquals("CANCELLED", t.getStatus());
+        assertEquals("CANCELLED", todo.getStatus());
     }
 
     @Test
     @DisplayName("已派发的待办不能重复派发")
     void dispatchedTodoCannotDispatchAgain() {
-        TodoItem t = todo("PENDING", "DISPATCHED", 2L, 1L);
-        when(todoMapper.selectById(1L)).thenReturn(t);
+        TodoItem todo = todo("PENDING", "DISPATCHED", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(todo);
 
         BizException ex = assertThrows(BizException.class,
                 () -> service.dispatch(1L, dispatchForm(2L), 1L));
@@ -145,8 +145,8 @@ class TodoServiceTest {
     @Test
     @DisplayName("非创建人不能确认派发")
     void nonCreatorCannotDispatch() {
-        TodoItem t = todo("PENDING", "DRAFT", null, 1L);
-        when(todoMapper.selectById(1L)).thenReturn(t);
+        TodoItem todo = todo("PENDING", "DRAFT", null, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(todo);
         when(userMapper.selectById(2L)).thenReturn(user(2L, "EMPLOYEE"));
 
         BizException ex = assertThrows(BizException.class,
@@ -158,15 +158,15 @@ class TodoServiceTest {
     @Test
     @DisplayName("创建人确认后草稿变为已派发")
     void creatorDispatchMarksDispatched() {
-        TodoItem t = todo("PENDING", "DRAFT", null, 1L);
-        when(todoMapper.selectById(1L)).thenReturn(t);
+        TodoItem todo = todo("PENDING", "DRAFT", null, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(todo);
         when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
         when(todoMapper.update(isNull(), any())).thenReturn(1);
 
         service.dispatch(1L, dispatchForm(2L), 1L);
 
-        assertEquals("DISPATCHED", t.getDispatchStatus());
-        assertEquals(2L, t.getAssigneeId());
+        assertEquals("DISPATCHED", todo.getDispatchStatus());
+        assertEquals(2L, todo.getAssigneeId());
         verify(todoMapper).update(isNull(), any());
         verify(notifyService).send(eq(2L), eq("TODO_ASSIGNED"), anyString(), anyString(),
                 eq("TODO"), eq(1L));
@@ -175,8 +175,8 @@ class TodoServiceTest {
     @Test
     @DisplayName("并发派发时条件更新失败返回 409")
     void dispatchCasConflictRejected() {
-        TodoItem t = todo("PENDING", "DRAFT", null, 1L);
-        when(todoMapper.selectById(1L)).thenReturn(t);
+        TodoItem todo = todo("PENDING", "DRAFT", null, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(todo);
         when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
         when(todoMapper.update(isNull(), any())).thenReturn(0);
 
@@ -198,8 +198,8 @@ class TodoServiceTest {
     @Test
     @DisplayName("派发缺少负责人被拒绝")
     void dispatchWithoutAssigneeRejected() {
-        TodoItem t = todo("PENDING", "DRAFT", null, 1L);
-        when(todoMapper.selectById(1L)).thenReturn(t);
+        TodoItem todo = todo("PENDING", "DRAFT", null, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(todo);
         when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
 
         BizException ex = assertThrows(BizException.class,
@@ -211,8 +211,8 @@ class TodoServiceTest {
     @Test
     @DisplayName("已取消待办不能再取消")
     void cancelCancelledRejected() {
-        TodoItem t = todo("CANCELLED", "DISPATCHED", 2L, 1L);
-        when(todoMapper.selectById(1L)).thenReturn(t);
+        TodoItem todo = todo("CANCELLED", "DISPATCHED", 2L, 1L);
+        when(todoMapper.selectById(1L)).thenReturn(todo);
         when(userMapper.selectById(2L)).thenReturn(user(2L, "EMPLOYEE"));
 
         BizException ex = assertThrows(BizException.class,
@@ -228,19 +228,19 @@ class TodoServiceTest {
     }
 
     private TodoItem todo(String status, String dispatchStatus, Long assigneeId, Long creatorId) {
-        TodoItem t = new TodoItem();
-        t.setId(1L);
-        t.setStatus(status);
-        t.setDispatchStatus(dispatchStatus);
-        t.setAssigneeId(assigneeId);
-        t.setCreatorId(creatorId);
-        return t;
+        TodoItem todo = new TodoItem();
+        todo.setId(1L);
+        todo.setStatus(status);
+        todo.setDispatchStatus(dispatchStatus);
+        todo.setAssigneeId(assigneeId);
+        todo.setCreatorId(creatorId);
+        return todo;
     }
 
     private SysUser user(Long id, String role) {
-        SysUser u = new SysUser();
-        u.setId(id);
-        u.setRole(role);
-        return u;
+        SysUser user = new SysUser();
+        user.setId(id);
+        user.setRole(role);
+        return user;
     }
 }

@@ -51,13 +51,13 @@ class AiTaskServiceTest {
     @Test
     @DisplayName("有任务时返回最近一条")
     void latestReturnsLatestTask() {
-        AiTask t = new AiTask();
-        t.setId(9L);
-        t.setTaskNo("abc123");
-        t.setBizType("MEETING_MINUTES");
-        t.setBizId(1L);
-        t.setStatus("SUCCESS");
-        when(taskMapper.selectOne(any())).thenReturn(t);
+        AiTask task = new AiTask();
+        task.setId(9L);
+        task.setTaskNo("abc123");
+        task.setBizType("MEETING_MINUTES");
+        task.setBizId(1L);
+        task.setStatus("SUCCESS");
+        when(taskMapper.selectOne(any())).thenReturn(task);
 
         var vo = service.latest(1L);
 
@@ -69,11 +69,11 @@ class AiTaskServiceTest {
     @Test
     @DisplayName("没有录音和文字稿时拒绝创建任务")
     void createWithoutInputRejected() {
-        Meeting m = new Meeting();
-        m.setId(1L);
-        when(meetingService.getMeeting(1L)).thenReturn(m);
+        Meeting meeting = new Meeting();
+        meeting.setId(1L);
+        when(meetingService.getMeeting(1L)).thenReturn(meeting);
 
-        BizException ex = assertThrows(BizException.class, () -> service.create(1L));
+        BizException ex = assertThrows(BizException.class, () -> service.create(1L, 1L));
 
         assertEquals(400, ex.getCode());
     }
@@ -81,15 +81,15 @@ class AiTaskServiceTest {
     @Test
     @DisplayName("已有运行中任务时拒绝重复创建")
     void createWithRunningTaskRejected() {
-        Meeting m = new Meeting();
-        m.setId(1L);
-        m.setTranscript("已有文字稿");
-        when(meetingService.getMeeting(1L)).thenReturn(m);
+        Meeting meeting = new Meeting();
+        meeting.setId(1L);
+        meeting.setTranscript("已有文字稿");
+        when(meetingService.getMeeting(1L)).thenReturn(meeting);
         AiTask running = new AiTask();
         running.setStatus("QUEUED");
         when(taskMapper.selectList(any())).thenReturn(List.of(running));
 
-        BizException ex = assertThrows(BizException.class, () -> service.create(1L));
+        BizException ex = assertThrows(BizException.class, () -> service.create(1L, 1L));
 
         assertEquals(409, ex.getCode());
     }
@@ -97,12 +97,12 @@ class AiTaskServiceTest {
     @Test
     @DisplayName("非失败任务不能重试")
     void retryNonFailedRejected() {
-        AiTask t = new AiTask();
-        t.setTaskNo("t1");
-        t.setStatus("SUCCESS");
-        when(taskMapper.selectOne(any())).thenReturn(t);
+        AiTask task = new AiTask();
+        task.setTaskNo("t1");
+        task.setStatus("SUCCESS");
+        when(taskMapper.selectOne(any())).thenReturn(task);
 
-        BizException ex = assertThrows(BizException.class, () -> service.retry("t1"));
+        BizException ex = assertThrows(BizException.class, () -> service.retry("t1", 1L));
 
         assertEquals(400, ex.getCode());
     }
@@ -110,16 +110,16 @@ class AiTaskServiceTest {
     @Test
     @DisplayName("running 返回执行中任务并带会议标题")
     void runningReturnsActiveTasksWithMeetingTitle() {
-        AiTask t = new AiTask();
-        t.setTaskNo("run-1");
-        t.setBizId(1L);
-        t.setStatus("EXTRACTING");
-        t.setProgress(40);
-        when(taskMapper.selectList(any())).thenReturn(List.of(t));
-        Meeting m = new Meeting();
-        m.setId(1L);
-        m.setTitle("登录模块评审会");
-        when(meetingService.getMeeting(1L)).thenReturn(m);
+        AiTask task = new AiTask();
+        task.setTaskNo("run-1");
+        task.setBizId(1L);
+        task.setStatus("EXTRACTING");
+        task.setProgress(40);
+        when(taskMapper.selectList(any())).thenReturn(List.of(task));
+        Meeting meeting = new Meeting();
+        meeting.setId(1L);
+        meeting.setTitle("登录模块评审会");
+        when(meetingService.getMeeting(1L)).thenReturn(meeting);
 
         var list = service.running();
 
@@ -131,9 +131,9 @@ class AiTaskServiceTest {
     @Test
     @DisplayName("批量任务返回每个文件的进度明细")
     void createBatchReturnsBatchItems() {
-        Meeting m = new Meeting();
-        m.setId(1L);
-        when(meetingService.getMeeting(1L)).thenReturn(m);
+        Meeting meeting = new Meeting();
+        meeting.setId(1L);
+        when(meetingService.getMeeting(1L)).thenReturn(meeting);
         when(taskMapper.selectCount(any())).thenReturn(0L);
         AiBatchItem first = new AiBatchItem();
         first.setFileId(10L);
@@ -168,17 +168,17 @@ class AiTaskServiceTest {
     @Test
     @DisplayName("已有运行中任务时拒绝创建批次")
     void createBatchRejectsRunningTask() {
-        Meeting m = new Meeting();
-        m.setId(1L);
-        when(meetingService.getMeeting(1L)).thenReturn(m);
+        Meeting meeting = new Meeting();
+        meeting.setId(1L);
+        when(meetingService.getMeeting(1L)).thenReturn(meeting);
         when(taskMapper.selectCount(any())).thenReturn(1L);
-        MeetingFile f = new MeetingFile();
-        f.setId(10L);
-        f.setOriginalName("a.txt");
-        f.setCategory("TEXT");
+        MeetingFile file = new MeetingFile();
+        file.setId(10L);
+        file.setOriginalName("a.txt");
+        file.setCategory("TEXT");
 
         BizException ex = assertThrows(BizException.class,
-                () -> service.createBatch(1L, List.of(f)));
+                () -> service.createBatch(1L, List.of(file)));
 
         assertEquals(409, ex.getCode());
     }

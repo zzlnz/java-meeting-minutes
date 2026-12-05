@@ -1245,7 +1245,18 @@ td .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
   transition: color .16s;
 }
 .task-close:hover { color: var(--ink-2); }
-.task-meta { margin-top: 4px; color: var(--muted); font-size: 12px; }
+.task-meta {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  min-height: 3.2em;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
 .task-bar { margin-top: 8px; height: 5px; border-radius: 999px; background: #eef2f8; overflow: hidden; }
 .task-bar i { display: block; height: 100%; border-radius: inherit; background: var(--brand); transition: width .3s ease; }
 .task-card.ok .task-bar i { background: var(--green); }
@@ -2960,3 +2971,18 @@ button.note-due.inline-field { justify-content: flex-end; }
 }
 .ci-meta .inline-field { border-bottom: 1px dotted var(--line-strong); }
 .ci-meta .inline-field:hover { color: var(--brand); border-color: var(--brand); }
+
+/* 便签墙：页面滚动时人员卡槽保持可见，避免拖拽目标滚出视口 */
+.board-people {
+  position: sticky;
+  top: 12px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+}
+@media (max-width: 1200px) {
+  .board-people {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+}

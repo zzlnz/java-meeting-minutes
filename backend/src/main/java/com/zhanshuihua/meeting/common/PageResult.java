@@ -16,11 +16,11 @@ public class PageResult<T> {
     private List<T> records;
 
     public static <T> PageResult<T> of(long total, long page, long size, List<T> records) {
-        PageResult<T> r = new PageResult<>();
-        r.setTotal(total);
-        r.setPage(page);
-        r.setSize(size);
-        r.setRecords(records);
-        return r;
+        PageResult<T> result = new PageResult<>();
+        result.setTotal(total);
+        result.setPage(page);
+        result.setSize(size);
+        result.setRecords(records);
+        return result;
     }
 }

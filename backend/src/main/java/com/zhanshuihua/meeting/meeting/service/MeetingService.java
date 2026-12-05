@@ -1,5 +1,6 @@
 package com.zhanshuihua.meeting.meeting.service;
 
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.zhanshuihua.meeting.common.BizException;
@@ -20,6 +21,7 @@ import com.zhanshuihua.meeting.org.mapper.SysUserMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -30,6 +32,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -65,20 +68,19 @@ public class MeetingService {
     private String uploadDir;
 
     public PageResult<MeetingVO> page(long page, long size, String status, String keyword, Long deptId) {
-        var qw = Wrappers.<Meeting>lambdaQuery();
-        if (StringUtils.hasText(status)) {
-            qw.eq(Meeting::getStatus, status.trim());
-        }
-        if (deptId != null) {
-            qw.eq(Meeting::getDeptId, deptId);
-        }
-        if (StringUtils.hasText(keyword)) {
-            qw.like(Meeting::getTitle, keyword.trim());
-        }
-        qw.orderByDesc(Meeting::getStartTime).orderByDesc(Meeting::getId);
+        List<String> statuses = StringUtils.hasText(status)
+                ? Arrays.stream(status.split(",")).map(String::trim).filter(StringUtils::hasText).toList()
+                : List.of();
+        List<Long> deptIds = deptId == null ? List.of() : List.of(deptId);
 
-        Page<Meeting> p = meetingMapper.selectPage(new Page<>(page, size), qw);
-        return PageResult.of(p.getTotal(), p.getCurrent(), p.getSize(), toVOList(p.getRecords()));
+        long safePage = Math.max(page, 1);
+        long safeSize = Math.min(Math.max(size, 1), 100);
+        IPage<Meeting> pageResult = meetingMapper.searchMeetings(
+                new Page<>(safePage, safeSize), statuses, deptIds,
+                StringUtils.hasText(keyword) ? keyword.trim() : null,
+                null, null, "startDesc");
+        return PageResult.of(pageResult.getTotal(), pageResult.getCurrent(),
+                pageResult.getSize(), toVOList(pageResult.getRecords()));
     }
 
     public MeetingVO detail(Long id) {
@@ -86,61 +88,72 @@ public class MeetingService {
     }
 
     public Meeting getMeeting(Long id) {
-        Meeting m = meetingMapper.selectById(id);
-        if (m == null) {
+        Meeting meeting = meetingMapper.selectById(id);
+        if (meeting == null) {
             throw new BizException(404, "会议不存在");
         }
-        return m;
+        return meeting;
     }
 
+    /** 供 AI 任务等模块复用：校验当前操作人是否有权管理该会议 */
+    public void assertCanManage(Long meetingId, Long operatorId) {
+        checkManagePermission(getMeeting(meetingId), operatorId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public Long create(MeetingForm form, Long organizerId) {
         validateMeetingForm(form);
-        Meeting m = new Meeting();
-        m.setTitle(form.getTitle().trim());
-        Long orgId = organizerId != null ? organizerId : form.getOrganizerId();
-        m.setOrganizerId(orgId == null ? 1L : orgId);
-        m.setDeptId(form.getDeptId());
-        m.setStartTime(form.getStartTime());
+        SysUser organizer = userMapper.selectById(organizerId);
+        if (organizer == null) {
+            throw new BizException(400, "发起人不存在");
+        }
+        Meeting meeting = new Meeting();
+        meeting.setTitle(form.getTitle().trim());
+        meeting.setOrganizerId(organizerId);
+        meeting.setDeptId(form.getDeptId());
+        meeting.setStartTime(form.getStartTime());
         // 结束时间不通过表单填写，会议结束时由 changeStatus 自动记录
-        m.setEndTime(null);
-        m.setLocation(trimToNull(form.getLocation()));
-        m.setTemplateType(normalizeTemplate(form.getTemplateType()));
-        m.setStatus("DRAFT");
-        meetingMapper.insert(m);
+        meeting.setEndTime(null);
+        meeting.setLocation(trimToNull(form.getLocation()));
+        meeting.setTemplateType(normalizeTemplate(form.getTemplateType()));
+        meeting.setStatus("DRAFT");
+        meetingMapper.insert(meeting);
 
-        saveParticipants(m.getId(), form.getParticipantIds());
-        return m.getId();
+        saveParticipants(meeting.getId(), form.getParticipantIds());
+        return meeting.getId();
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public void update(Long id, MeetingForm form, Long userId) {
-        Meeting m = getMeeting(id);
-        if ("PUBLISHED".equals(m.getStatus())) {
+        Meeting meeting = getMeeting(id);
+        if ("PUBLISHED".equals(meeting.getStatus())) {
             throw new BizException(403, "已发布的会议不能修改");
         }
-        checkManagePermission(m, userId);
+        checkManagePermission(meeting, userId);
         validateMeetingForm(form);
-        if (m.getEndTime() != null && !form.getStartTime().isBefore(m.getEndTime())) {
+        if (meeting.getEndTime() != null && !form.getStartTime().isBefore(meeting.getEndTime())) {
             throw new BizException(400, "开始时间必须早于实际结束时间");
         }
-        m.setTitle(form.getTitle().trim());
+        meeting.setTitle(form.getTitle().trim());
         if (form.getDeptId() != null) {
-            m.setDeptId(form.getDeptId());
+            meeting.setDeptId(form.getDeptId());
         }
-        m.setStartTime(form.getStartTime());
+        meeting.setStartTime(form.getStartTime());
         // 结束时间由“结束会议”自动记录，编辑会议信息时不允许覆盖
-        m.setLocation(trimToNull(form.getLocation()));
-        m.setTemplateType(normalizeTemplate(form.getTemplateType()));
-        meetingMapper.updateById(m);
+        meeting.setLocation(trimToNull(form.getLocation()));
+        meeting.setTemplateType(normalizeTemplate(form.getTemplateType()));
+        meetingMapper.updateById(meeting);
 
         if (form.getParticipantIds() != null) {
             saveParticipants(id, form.getParticipantIds());
         }
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public void delete(Long id, Long operatorId) {
-        Meeting m = getMeeting(id);
-        checkManagePermission(m, operatorId);
-        if (!"DRAFT".equals(m.getStatus()) && !"CANCELLED".equals(m.getStatus())) {
+        Meeting meeting = getMeeting(id);
+        checkManagePermission(meeting, operatorId);
+        if (!"DRAFT".equals(meeting.getStatus()) && !"CANCELLED".equals(meeting.getStatus())) {
             throw new BizException("只有草稿或已取消的会议可以删除");
         }
         participantMapper.delete(Wrappers.<MeetingParticipant>lambdaQuery()
@@ -185,36 +198,37 @@ public class MeetingService {
         if (!StringUtils.hasText(type)) {
             return "GENERAL";
         }
-        String v = type.trim().toUpperCase();
-        return switch (v) {
-            case "REVIEW", "WEEKLY", "ONE_ON_ONE", "RETRO" -> v;
+        String normalizedTemplate = type.trim().toUpperCase();
+        return switch (normalizedTemplate) {
+            case "REVIEW", "WEEKLY", "ONE_ON_ONE", "RETRO" -> normalizedTemplate;
             default -> "GENERAL";
         };
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public void changeStatus(Long id, String target, Long operatorId) {
-        Meeting m = getMeeting(id);
-        checkManagePermission(m, operatorId);
-        Set<String> allowed = TRANSITIONS.getOrDefault(m.getStatus(), Set.of());
+        Meeting meeting = getMeeting(id);
+        checkManagePermission(meeting, operatorId);
+        Set<String> allowed = TRANSITIONS.getOrDefault(meeting.getStatus(), Set.of());
         if (!allowed.contains(target)) {
-            throw new BizException("状态不允许从 " + m.getStatus() + " 变为 " + target);
+            throw new BizException("状态不允许从 " + meeting.getStatus() + " 变为 " + target);
         }
         LocalDateTime now = LocalDateTime.now();
         List<Long> finishedRecipients = new ArrayList<>();
-        m.setStatus(target);
+        meeting.setStatus(target);
         if ("ONGOING".equals(target)
-                && (m.getStartTime() == null || now.isBefore(m.getStartTime()))) {
+                && (meeting.getStartTime() == null || now.isBefore(meeting.getStartTime()))) {
             // 提前开始时，把开始时间修正为实际点击时间，避免结束时间早于开始时间
-            m.setStartTime(now);
+            meeting.setStartTime(now);
         }
         if ("FINISHED".equals(target)) {
             // 点击“结束会议”时记录实际结束时间；这是唯一的写入入口
-            if (m.getStartTime() != null && now.isBefore(m.getStartTime())) {
-                m.setStartTime(now);
+            if (meeting.getStartTime() != null && now.isBefore(meeting.getStartTime())) {
+                meeting.setStartTime(now);
             }
-            m.setEndTime(now);
-            if (m.getOrganizerId() != null) {
-                finishedRecipients.add(m.getOrganizerId());
+            meeting.setEndTime(now);
+            if (meeting.getOrganizerId() != null) {
+                finishedRecipients.add(meeting.getOrganizerId());
             }
             participantUsers(id).forEach(u -> finishedRecipients.add(u.getId()));
             // 已经写好纪要草稿的会议，结束后直接进入“纪要待确认”，少一步操作
@@ -222,23 +236,25 @@ public class MeetingService {
                     .eq(MeetingMinutes::getMeetingId, id)
                     .eq(MeetingMinutes::getConfirmStatus, "DRAFT"));
             if (draftCount > 0) {
-                m.setStatus("MINUTES_PENDING");
+                meeting.setStatus("MINUTES_PENDING");
             }
         }
-        meetingMapper.updateById(m);
+        meetingMapper.updateById(meeting);
         if ("FINISHED".equals(target)) {
             finishedRecipients.stream().distinct().forEach(uid ->
                     notifyService.send(uid, "MEETING_FINISHED",
-                            "会议已结束", "「" + m.getTitle() + "」已结束，等待纪要确认",
-                            "MEETING", m.getId()));
+                            "会议已结束", "「" + meeting.getTitle() + "」已结束，等待纪要确认",
+                            "MEETING", meeting.getId()));
         }
     }
 
     /**
      * 上传录音或文字稿。txt 直接写进 transcript，音频存盘后等 ASR。
      */
-    public Map<String, Object> upload(Long id, MultipartFile file) {
-        Meeting m = getMeeting(id);
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> upload(Long id, MultipartFile file, Long operatorId) {
+        Meeting meeting = getMeeting(id);
+        checkManagePermission(meeting, operatorId);
         if (file == null || file.isEmpty()) {
             throw new BizException("文件为空");
         }
@@ -264,17 +280,17 @@ public class MeetingService {
 
         if ("txt".equals(ext)) {
             try {
-                m.setTranscript(new String(file.getBytes(), StandardCharsets.UTF_8));
-                m.setTranscriptSource("MANUAL");
+                meeting.setTranscript(new String(file.getBytes(), StandardCharsets.UTF_8));
+                meeting.setTranscriptSource("MANUAL");
             } catch (IOException e) {
                 throw new BizException("文字稿读取失败");
             }
         } else {
-            m.setAudioPath("uploads/" + storedName);
-            m.setAudioName(original);
-            m.setAudioSize(file.getSize());
+            meeting.setAudioPath("uploads/" + storedName);
+            meeting.setAudioName(original);
+            meeting.setAudioSize(file.getSize());
         }
-        meetingMapper.updateById(m);
+        meetingMapper.updateById(meeting);
 
         return Map.of(
                 "storedName", storedName,
@@ -289,21 +305,21 @@ public class MeetingService {
      * 上传录音只准备素材，不推进会议状态；会议结束仍由「结束会议」控制。
      */
     public void applyTranscript(Long meetingId, String transcript, String source) {
-        Meeting m = getMeeting(meetingId);
-        if (!StringUtils.hasText(m.getTranscript())) {
-            m.setTranscript(transcript);
-            m.setTranscriptSource(source);
-            meetingMapper.updateById(m);
+        Meeting meeting = getMeeting(meetingId);
+        if (!StringUtils.hasText(meeting.getTranscript())) {
+            meeting.setTranscript(transcript);
+            meeting.setTranscriptSource(source);
+            meetingMapper.updateById(meeting);
         }
     }
 
     /** 单独取转写全文，避免会议列表接口把大字段带出来 */
     public Map<String, Object> transcript(Long id) {
-        Meeting m = getMeeting(id);
+        Meeting meeting = getMeeting(id);
         Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("meetingId", id);
-        data.put("transcript", m.getTranscript());
-        data.put("source", m.getTranscriptSource());
+        data.put("transcript", meeting.getTranscript());
+        data.put("source", meeting.getTranscriptSource());
         return data;
     }
 
@@ -323,17 +339,17 @@ public class MeetingService {
      * 未结束的会议保持原状态，避免绕过结束会议。
      */
     public void markMinutesPending(Long meetingId) {
-        Meeting m = getMeeting(meetingId);
-        if ("FINISHED".equals(m.getStatus())) {
-            m.setStatus("MINUTES_PENDING");
-            meetingMapper.updateById(m);
+        Meeting meeting = getMeeting(meetingId);
+        if ("FINISHED".equals(meeting.getStatus())) {
+            meeting.setStatus("MINUTES_PENDING");
+            meetingMapper.updateById(meeting);
         }
     }
 
     public void markPublished(Long meetingId) {
-        Meeting m = getMeeting(meetingId);
-        m.setStatus("PUBLISHED");
-        meetingMapper.updateById(m);
+        Meeting meeting = getMeeting(meetingId);
+        meeting.setStatus("PUBLISHED");
+        meetingMapper.updateById(meeting);
     }
 
     private void saveParticipants(Long meetingId, List<Long> userIds) {
@@ -343,11 +359,11 @@ public class MeetingService {
             return;
         }
         for (Long userId : userIds.stream().filter(Objects::nonNull).distinct().toList()) {
-            MeetingParticipant p = new MeetingParticipant();
-            p.setMeetingId(meetingId);
-            p.setUserId(userId);
-            p.setAttendType("REQUIRED");
-            participantMapper.insert(p);
+            MeetingParticipant participant = new MeetingParticipant();
+            participant.setMeetingId(meetingId);
+            participant.setUserId(userId);
+            participant.setAttendType("REQUIRED");
+            participantMapper.insert(participant);
         }
     }
 
@@ -367,12 +383,12 @@ public class MeetingService {
                 .collect(Collectors.groupingBy(MeetingParticipant::getMeetingId));
 
         Set<Long> userIds = new HashSet<>();
-        meetings.forEach(m -> {
-            if (m.getOrganizerId() != null) {
-                userIds.add(m.getOrganizerId());
+        meetings.forEach(meeting -> {
+            if (meeting.getOrganizerId() != null) {
+                userIds.add(meeting.getOrganizerId());
             }
         });
-        parts.forEach(p -> userIds.add(p.getUserId()));
+        parts.forEach(participant -> userIds.add(participant.getUserId()));
 
         Map<Long, String> userNames = userIds.isEmpty() ? Collections.emptyMap()
                 : userMapper.selectBatchIds(userIds).stream()
@@ -385,29 +401,29 @@ public class MeetingService {
                         .collect(Collectors.toMap(SysDept::getId, SysDept::getName, (a, b) -> a));
 
         List<MeetingVO> result = new ArrayList<>();
-        for (Meeting m : meetings) {
+        for (Meeting meeting : meetings) {
             MeetingVO vo = new MeetingVO();
-            vo.setId(m.getId());
-            vo.setTitle(m.getTitle());
-            vo.setOrganizerId(m.getOrganizerId());
-            vo.setOrganizerName(m.getOrganizerId() == null ? null : userNames.get(m.getOrganizerId()));
-            vo.setDeptId(m.getDeptId());
-            vo.setDeptName(m.getDeptId() == null ? null : deptNames.get(m.getDeptId()));
-            vo.setStartTime(m.getStartTime());
-            vo.setEndTime(m.getEndTime());
-            vo.setLocation(m.getLocation());
-            vo.setStatus(m.getStatus());
-            vo.setTemplateType(normalizeTemplate(m.getTemplateType()));
-            vo.setAudioName(m.getAudioName());
-            vo.setAudioSize(m.getAudioSize());
-            vo.setHasAudio(StringUtils.hasText(m.getAudioPath()));
-            vo.setHasTranscript(StringUtils.hasText(m.getTranscript()));
-            vo.setCreatedAt(m.getCreatedAt());
+            vo.setId(meeting.getId());
+            vo.setTitle(meeting.getTitle());
+            vo.setOrganizerId(meeting.getOrganizerId());
+            vo.setOrganizerName(meeting.getOrganizerId() == null ? null : userNames.get(meeting.getOrganizerId()));
+            vo.setDeptId(meeting.getDeptId());
+            vo.setDeptName(meeting.getDeptId() == null ? null : deptNames.get(meeting.getDeptId()));
+            vo.setStartTime(meeting.getStartTime());
+            vo.setEndTime(meeting.getEndTime());
+            vo.setLocation(meeting.getLocation());
+            vo.setStatus(meeting.getStatus());
+            vo.setTemplateType(normalizeTemplate(meeting.getTemplateType()));
+            vo.setAudioName(meeting.getAudioName());
+            vo.setAudioSize(meeting.getAudioSize());
+            vo.setHasAudio(StringUtils.hasText(meeting.getAudioPath()));
+            vo.setHasTranscript(StringUtils.hasText(meeting.getTranscript()));
+            vo.setCreatedAt(meeting.getCreatedAt());
 
-            List<MeetingParticipant> ps = partsByMeeting.getOrDefault(m.getId(), List.of());
+            List<MeetingParticipant> ps = partsByMeeting.getOrDefault(meeting.getId(), List.of());
             vo.setParticipantIds(ps.stream().map(MeetingParticipant::getUserId).toList());
             vo.setParticipantNames(ps.stream()
-                    .map(p -> userNames.getOrDefault(p.getUserId(), "未知"))
+                    .map(participant -> userNames.getOrDefault(participant.getUserId(), "未知"))
                     .toList());
             result.add(vo);
         }

@@ -79,7 +79,7 @@ public class MinutesSummaryAiService {
             }
         }
         meetingService.participantUsers(meeting.getId())
-                .forEach(u -> ids.putIfAbsent(u.getName(), u.getId()));
+                .forEach(user -> ids.putIfAbsent(user.getName(), user.getId()));
         return ids;
     }
 

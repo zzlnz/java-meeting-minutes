@@ -1,9 +1,11 @@
 package com.zhanshuihua.meeting.notify.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.zhanshuihua.meeting.notify.entity.NotifyMessage;
 import com.zhanshuihua.meeting.notify.mapper.NotifyMessageMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -29,26 +31,30 @@ public class NotifyService {
         if (exists != null && exists > 0) {
             return;
         }
-        NotifyMessage m = new NotifyMessage();
-        m.setUserId(userId);
-        m.setType(type);
-        m.setTitle(title);
-        m.setContent(content);
-        m.setBizType(bizType);
-        m.setBizId(bizId);
-        m.setReadFlag(0);
-        mapper.insert(m);
+        NotifyMessage message = new NotifyMessage();
+        message.setUserId(userId);
+        message.setType(type);
+        message.setTitle(title);
+        message.setContent(content);
+        message.setBizType(bizType);
+        message.setBizId(bizId);
+        message.setReadFlag(0);
+        try {
+            mapper.insert(message);
+        } catch (DuplicateKeyException ignored) {
+            // 并发下唯一索引 uk_user_type_biz 会拦截重复插入，视为已发送
+        }
     }
 
     public List<NotifyMessage> list(Long userId, Integer readFlag, int limit) {
-        var qw = Wrappers.<NotifyMessage>lambdaQuery()
+        LambdaQueryWrapper<NotifyMessage> queryWrapper = Wrappers.<NotifyMessage>lambdaQuery()
                 .eq(NotifyMessage::getUserId, userId)
                 .orderByDesc(NotifyMessage::getId)
                 .last("limit " + Math.max(1, Math.min(limit, 100)));
         if (readFlag != null) {
-            qw.eq(NotifyMessage::getReadFlag, readFlag);
+            queryWrapper.eq(NotifyMessage::getReadFlag, readFlag);
         }
-        return mapper.selectList(qw);
+        return mapper.selectList(queryWrapper);
     }
 
     public Long unreadCount(Long userId) {
@@ -58,13 +64,13 @@ public class NotifyService {
     }
 
     public void markRead(Long id, Long userId) {
-        NotifyMessage m = mapper.selectById(id);
-        if (m == null || !m.getUserId().equals(userId)) {
+        NotifyMessage message = mapper.selectById(id);
+        if (message == null || !message.getUserId().equals(userId)) {
             return;
         }
-        m.setReadFlag(1);
-        m.setReadAt(LocalDateTime.now());
-        mapper.updateById(m);
+        message.setReadFlag(1);
+        message.setReadAt(LocalDateTime.now());
+        mapper.updateById(message);
     }
 
     public void markAllRead(Long userId) {

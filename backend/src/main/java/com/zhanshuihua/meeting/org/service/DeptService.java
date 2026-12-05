@@ -49,14 +49,14 @@ public class DeptService {
                         .collect(Collectors.toMap(SysUser::getId, SysUser::getName, (a, b) -> a));
 
         Map<Long, DeptTreeVO> voMap = new LinkedHashMap<>();
-        for (SysDept d : depts) {
+        for (SysDept dept : depts) {
             DeptTreeVO vo = new DeptTreeVO();
-            vo.setId(d.getId());
-            vo.setParentId(d.getParentId());
-            vo.setName(d.getName());
-            vo.setLeaderId(d.getLeaderId());
-            vo.setLeaderName(d.getLeaderId() == null ? null : leaderNames.get(d.getLeaderId()));
-            vo.setSortOrder(d.getSortOrder());
+            vo.setId(dept.getId());
+            vo.setParentId(dept.getParentId());
+            vo.setName(dept.getName());
+            vo.setLeaderId(dept.getLeaderId());
+            vo.setLeaderName(dept.getLeaderId() == null ? null : leaderNames.get(dept.getLeaderId()));
+            vo.setSortOrder(dept.getSortOrder());
             voMap.put(vo.getId(), vo);
         }
 
@@ -79,20 +79,20 @@ public class DeptService {
             throw new BizException("上级部门不存在");
         }
         checkLeader(form.getLeaderId());
-        SysDept d = new SysDept();
-        d.setParentId(parentId);
-        d.setName(form.getName().trim());
-        d.setLeaderId(form.getLeaderId());
-        d.setSortOrder(form.getSortOrder() == null ? 0 : form.getSortOrder());
-        d.setStatus(form.getStatus() == null ? 1 : form.getStatus());
-        deptMapper.insert(d);
-        return d.getId();
+        SysDept dept = new SysDept();
+        dept.setParentId(parentId);
+        dept.setName(form.getName().trim());
+        dept.setLeaderId(form.getLeaderId());
+        dept.setSortOrder(form.getSortOrder() == null ? 0 : form.getSortOrder());
+        dept.setStatus(form.getStatus() == null ? 1 : form.getStatus());
+        deptMapper.insert(dept);
+        return dept.getId();
     }
 
     public void update(Long id, DeptForm form, Long operatorId) {
         checkAdmin(operatorId);
-        SysDept d = deptMapper.selectById(id);
-        if (d == null) {
+        SysDept dept = deptMapper.selectById(id);
+        if (dept == null) {
             throw new BizException(404, "部门不存在");
         }
         if (form.getParentId() != null && form.getParentId() != 0L) {
@@ -103,32 +103,32 @@ public class DeptService {
                 throw new BizException("上级部门不存在");
             }
             checkParentCycle(id, form.getParentId());
-            d.setParentId(form.getParentId());
+            dept.setParentId(form.getParentId());
         }
         if (form.getLeaderId() != null && form.getLeaderId() != 0L) {
             checkLeader(form.getLeaderId());
         }
         if (StringUtils.hasText(form.getName())) {
-            d.setName(form.getName().trim());
+            dept.setName(form.getName().trim());
         }
         if (form.getLeaderId() != null) {
             if (form.getLeaderId() == 0L) {
                 // MyBatis-Plus updateById 默认忽略 null，清空负责人需显式 set
-                d.setLeaderId(null);
+                dept.setLeaderId(null);
                 deptMapper.update(null, Wrappers.<SysDept>lambdaUpdate()
                         .eq(SysDept::getId, id)
                         .set(SysDept::getLeaderId, null));
             } else {
-                d.setLeaderId(form.getLeaderId());
+                dept.setLeaderId(form.getLeaderId());
             }
         }
         if (form.getSortOrder() != null) {
-            d.setSortOrder(form.getSortOrder());
+            dept.setSortOrder(form.getSortOrder());
         }
         if (form.getStatus() != null) {
-            d.setStatus(form.getStatus());
+            dept.setStatus(form.getStatus());
         }
-        deptMapper.updateById(d);
+        deptMapper.updateById(dept);
     }
 
     public void delete(Long id, Long operatorId) {
@@ -150,11 +150,11 @@ public class DeptService {
     }
 
     private void checkAdmin(Long operatorId) {
-        SysUser op = operatorId == null ? null : userMapper.selectById(operatorId);
-        if (op == null) {
+        SysUser operator = operatorId == null ? null : userMapper.selectById(operatorId);
+        if (operator == null) {
             throw new BizException(401, "操作人不存在");
         }
-        if (!"ADMIN".equals(op.getRole())) {
+        if (!"ADMIN".equals(operator.getRole())) {
             throw new BizException(403, "只有管理员可以维护部门");
         }
     }
@@ -164,8 +164,8 @@ public class DeptService {
         if (leaderId == null) {
             return;
         }
-        SysUser u = userMapper.selectById(leaderId);
-        if (u == null || !Objects.equals(u.getStatus(), 1)) {
+        SysUser user = userMapper.selectById(leaderId);
+        if (user == null || !Objects.equals(user.getStatus(), 1)) {
             throw new BizException("部门负责人不存在或已离职");
         }
     }

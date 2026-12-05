@@ -62,42 +62,42 @@ public class AiTaskRunner {
 
     @Async("aiExecutor")
     public void run(Long taskId) {
-        AiTask t = taskMapper.selectById(taskId);
-        if (t == null) {
+        AiTask task = taskMapper.selectById(taskId);
+        if (task == null) {
             return;
         }
         long start = System.currentTimeMillis();
-        t.setStartedAt(LocalDateTime.now());
-        t.setStatus("QUEUED");
-        t.setStage("QUEUED");
-        taskMapper.updateById(t);
+        task.setStartedAt(LocalDateTime.now());
+        task.setStatus("QUEUED");
+        task.setStage("QUEUED");
+        taskMapper.updateById(task);
         try {
-            if (isBatch(t)) {
-                runBatch(t, start);
+            if (isBatch(task)) {
+                runBatch(task, start);
             } else {
-                runSingle(t, start);
+                runSingle(task, start);
             }
         } catch (Exception e) {
-            log.error("AI 任务失败 taskNo={}", t.getTaskNo(), e);
-            failTask(t, e, start);
+            log.error("AI 任务失败 taskNo={}", task.getTaskNo(), e);
+            failTask(task, e, start);
         }
     }
 
     /* ================= 单文件 ================= */
 
-    private void runSingle(AiTask t, long start) {
-        MeetingFile file = findFileByTaskNo(t.getTaskNo());
+    private void runSingle(AiTask task, long start) {
+        MeetingFile file = findFileByTaskNo(task.getTaskNo());
 
         // ① 转写 / 读取文字稿
-        step(t, "TRANSCRIBING", "TRANSCRIBE", 10);
-        updateFileStatusByTaskNo(t.getTaskNo(), "TRANSCRIBING", null);
-        Meeting meeting = meetingService.getMeeting(t.getBizId());
+        step(task, "TRANSCRIBING", "TRANSCRIBE", 10);
+        updateFileStatusByTaskNo(task.getTaskNo(), "TRANSCRIBING", null);
+        Meeting meeting = meetingService.getMeeting(task.getBizId());
         // 会议级“整理纪要”入口不会把 taskNo 写回文件；按 audio_path 找回源文件，
         // 否则 ASR 分句只存在内存里，文件预览永远拿不到 segments。
         if (file == null) {
             file = findByMeetingAudio(meeting);
             if (file != null) {
-                file.setTaskNo(t.getTaskNo());
+                file.setTaskNo(task.getTaskNo());
                 file.setParseStatus("TRANSCRIBING");
                 fileMapper.updateById(file);
             }
@@ -117,10 +117,10 @@ public class AiTaskRunner {
             transcript = tr.text();
             segmentsJson = tr.segmentsJson();
         }
-        traceService.artifact(t.getId(), "TRANSCRIBE_RAW", transcript);
+        traceService.artifact(task.getId(), "TRANSCRIBE_RAW", transcript);
         transcript = corrector.correct(transcript);
         segmentsJson = correctSegments(segmentsJson);
-        traceService.artifact(t.getId(), "TRANSCRIBE", transcript);
+        traceService.artifact(task.getId(), "TRANSCRIBE", transcript);
         if (!existing) {
             meetingService.applyTranscript(meeting.getId(), transcript, "ASR");
         }
@@ -132,110 +132,110 @@ public class AiTaskRunner {
         }
 
         // ② 切块
-        step(t, "SEGMENTING", "SEGMENT", 20);
+        step(task, "SEGMENTING", "SEGMENT", 20);
         List<String> chunks = pipeline.segment(transcript);
         if (chunks.isEmpty()) {
             throw new BizException("转写文本为空，无法抽取");
         }
-        traceService.artifact(t.getId(), "SEGMENT", Map.of("count", chunks.size(), "chunks", chunks));
+        traceService.artifact(task.getId(), "SEGMENT", Map.of("count", chunks.size(), "chunks", chunks));
 
         List<UserRef> whitelist = buildWhitelist(meeting);
         List<String> names = whitelist.stream().map(UserRef::name).distinct().toList();
-        log.info("任务 {} 转写 {} 字，切成 {} 块，白名单 {}", t.getTaskNo(), transcript.length(),
+        log.info("任务 {} 转写 {} 字，切成 {} 块，白名单 {}", task.getTaskNo(), transcript.length(),
                 chunks.size(), names);
 
         // ③ 逐块抽取
-        step(t, "EXTRACTING", "EXTRACT", 30);
-        updateFileStatusByTaskNo(t.getTaskNo(), "EXTRACTING", null);
+        step(task, "EXTRACTING", "EXTRACT", 30);
+        updateFileStatusByTaskNo(task.getTaskNo(), "EXTRACTING", null);
         List<AiMinutesJson> parts = new ArrayList<>();
         for (int i = 0; i < chunks.size(); i++) {
-            parts.add(pipeline.extract(t.getId(), meeting, chunks.get(i), i + 1, chunks.size(), names));
+            parts.add(pipeline.extract(task.getId(), meeting, chunks.get(i), i + 1, chunks.size(), names));
             int progress = 30 + (int) Math.round((i + 1) * 30.0 / chunks.size());
-            step(t, "EXTRACTING", "EXTRACT", Math.min(progress, 62));
+            step(task, "EXTRACTING", "EXTRACT", Math.min(progress, 62));
         }
 
         // ④ 归并（失败自动退化为本地合并）
-        step(t, "MERGING", "MERGE", 70);
-        AiMinutesJson merged = pipeline.merge(t.getId(), meeting, parts);
+        step(task, "MERGING", "MERGE", 70);
+        AiMinutesJson merged = pipeline.merge(task.getId(), meeting, parts);
         if (file != null) {
             attachSource(merged, file.getOriginalName());
         }
 
         // ⑤ 归一化：人名对齐 + 日期换算 + 去重 + 置信度
-        step(t, "NORMALIZING", "NORMALIZE", 85);
+        step(task, "NORMALIZING", "NORMALIZE", 85);
         NormalizedMinutes normalized = pipeline.normalize(merged, meeting, whitelist, transcript);
         normalized.setConflicts(merged.getConflicts());
-        traceService.artifact(t.getId(), "NORMALIZE", normalized);
+        traceService.artifact(task.getId(), "NORMALIZE", normalized);
 
         List<BatchSourceFile> sources = file == null ? null : List.of(sourceFile(file, "SUCCESS"));
-        Long minutesId = minutesService.saveAiDraft(meeting.getId(), normalized, t.getId(),
+        Long minutesId = minutesService.saveAiDraft(meeting.getId(), normalized, task.getId(),
                 sources, merged.getConflicts(), null);
         Long creatorId = meeting.getOrganizerId() == null ? 1L : meeting.getOrganizerId();
         int todoCount = todoService.createAiTodos(meeting.getId(), minutesId, normalized.getTodos(), creatorId);
         meetingService.markMinutesPending(meeting.getId());
 
-        traceService.artifact(t.getId(), "RESULT",
+        traceService.artifact(task.getId(), "RESULT",
                 Map.of("minutesId", minutesId, "todoCount", todoCount));
 
-        t.setStatus("SUCCESS");
-        t.setStage("DONE");
-        t.setProgress(100);
-        t.setErrorMsg(null);
-        t.setCostMs(System.currentTimeMillis() - start);
-        t.setFinishedAt(LocalDateTime.now());
-        t.setCurrentFile(null);
-        taskMapper.updateById(t);
-        clearCurrentFile(t);
-        markFileStatus(t.getTaskNo(), "SUCCESS", null);
+        task.setStatus("SUCCESS");
+        task.setStage("DONE");
+        task.setProgress(100);
+        task.setErrorMsg(null);
+        task.setCostMs(System.currentTimeMillis() - start);
+        task.setFinishedAt(LocalDateTime.now());
+        task.setCurrentFile(null);
+        taskMapper.updateById(task);
+        clearCurrentFile(task);
+        markFileStatus(task.getTaskNo(), "SUCCESS", null);
         log.info("AI 任务成功 taskNo={} cost={}ms minutes={} todos={}",
-                t.getTaskNo(), t.getCostMs(), minutesId, todoCount);
+                task.getTaskNo(), task.getCostMs(), minutesId, todoCount);
     }
 
     /* ================= 批量 ================= */
 
-    private void runBatch(AiTask t, long start) {
-        List<AiBatchItem> items = loadItems(t.getTaskNo());
+    private void runBatch(AiTask task, long start) {
+        List<AiBatchItem> items = loadItems(task.getTaskNo());
         if (items.isEmpty()) {
             throw new BizException("批量任务没有文件");
         }
-        Meeting meeting = meetingService.getMeeting(t.getBizId());
+        Meeting meeting = meetingService.getMeeting(task.getBizId());
         List<UserRef> whitelist = buildWhitelist(meeting);
         List<String> names = whitelist.stream().map(UserRef::name).distinct().toList();
 
-        t.setStatus("TRANSCRIBING");
-        t.setStage("TRANSCRIBE");
-        t.setProgress(5);
-        t.setCurrentFile(items.get(0).getFileName());
-        taskMapper.updateById(t);
+        task.setStatus("TRANSCRIBING");
+        task.setStage("TRANSCRIBE");
+        task.setProgress(5);
+        task.setCurrentFile(items.get(0).getFileName());
+        taskMapper.updateById(task);
 
         int total = items.size();
         for (int index = 0; index < total; index++) {
             AiBatchItem item = items.get(index);
             try {
-                processBatchItem(t, meeting, item, names, index, total);
-                t.setBatchSucceeded(safe(t.getBatchSucceeded()) + 1);
+                processBatchItem(task, meeting, item, names, index, total);
+                task.setBatchSucceeded(safe(task.getBatchSucceeded()) + 1);
             } catch (Exception e) {
                 markItemFailed(item, e);
-                t.setBatchFailed(safe(t.getBatchFailed()) + 1);
+                task.setBatchFailed(safe(task.getBatchFailed()) + 1);
                 log.warn("批量任务文件失败 taskNo={} file={}：{}",
-                        t.getTaskNo(), item.getFileName(), e.getMessage());
+                        task.getTaskNo(), item.getFileName(), e.getMessage());
             }
-            t.setProgress(5 + (int) Math.round((index + 1) * 70.0 / total));
-            t.setCurrentFile(index + 1 < total ? items.get(index + 1).getFileName() : null);
-            taskMapper.updateById(t);
+            task.setProgress(5 + (int) Math.round((index + 1) * 70.0 / total));
+            task.setCurrentFile(index + 1 < total ? items.get(index + 1).getFileName() : null);
+            taskMapper.updateById(task);
         }
 
-        if (safe(t.getBatchSucceeded()) == 0) {
+        if (safe(task.getBatchSucceeded()) == 0) {
             throw new BizException("所有文件解析失败，请检查文件后重试");
         }
 
-        t.setStatus("MERGING");
-        t.setStage("MERGE");
-        t.setProgress(80);
-        t.setCurrentFile(null);
-        taskMapper.updateById(t);
+        task.setStatus("MERGING");
+        task.setStage("MERGE");
+        task.setProgress(80);
+        task.setCurrentFile(null);
+        taskMapper.updateById(task);
 
-        List<AiBatchItem> latest = loadItems(t.getTaskNo());
+        List<AiBatchItem> latest = loadItems(task.getTaskNo());
         List<FileExtract> extracts = new ArrayList<>();
         StringBuilder combined = new StringBuilder();
         for (AiBatchItem item : latest) {
@@ -249,61 +249,61 @@ public class AiTaskRunner {
             } catch (Exception e) {
                 log.warn("批量文件抽取结果解析失败 file={}：{}", item.getFileName(), e.getMessage());
             }
-            MeetingFile f = fileMapper.selectById(item.getFileId());
-            if (f != null && StringUtils.hasText(f.getContent())) {
+            MeetingFile file = fileMapper.selectById(item.getFileId());
+            if (file != null && StringUtils.hasText(file.getContent())) {
                 combined.append("【").append(item.getFileName()).append("】\n")
-                        .append(f.getContent()).append("\n\n");
+                        .append(file.getContent()).append("\n\n");
             }
         }
         if (extracts.isEmpty()) {
             throw new BizException("没有可归并的文件结果");
         }
 
-        AiMinutesJson merged = pipeline.mergeFiles(t.getId(), meeting, extracts);
-        t.setStatus("NORMALIZING");
-        t.setStage("NORMALIZE");
-        t.setProgress(90);
-        taskMapper.updateById(t);
+        AiMinutesJson merged = pipeline.mergeFiles(task.getId(), meeting, extracts);
+        task.setStatus("NORMALIZING");
+        task.setStage("NORMALIZE");
+        task.setProgress(90);
+        taskMapper.updateById(task);
 
         NormalizedMinutes normalized = pipeline.normalize(merged, meeting, whitelist, combined.toString());
         normalized.setConflicts(merged.getConflicts());
 
         List<BatchSourceFile> sources = latest.stream().map(this::sourceFile).toList();
-        Long minutesId = minutesService.saveAiDraft(t.getBizId(), normalized, t.getId(),
-                sources, merged.getConflicts(), t.getTaskNo());
+        Long minutesId = minutesService.saveAiDraft(task.getBizId(), normalized, task.getId(),
+                sources, merged.getConflicts(), task.getTaskNo());
         Long creatorId = meeting.getOrganizerId() == null ? 1L : meeting.getOrganizerId();
         int todoCount = todoService.createAiTodos(meeting.getId(), minutesId, normalized.getTodos(), creatorId);
         meetingService.markMinutesPending(meeting.getId());
 
-        int succeeded = safe(t.getBatchSucceeded());
-        int failed = safe(t.getBatchFailed());
-        traceService.artifact(t.getId(), "BATCH_RESULT", Map.of(
+        int succeeded = safe(task.getBatchSucceeded());
+        int failed = safe(task.getBatchFailed());
+        traceService.artifact(task.getId(), "BATCH_RESULT", Map.of(
                 "minutesId", minutesId, "todoCount", todoCount,
                 "succeeded", succeeded, "failed", failed));
 
-        t.setStatus(failed > 0 ? "PARTIAL_SUCCESS" : "SUCCESS");
-        t.setStage("DONE");
-        t.setProgress(100);
-        t.setErrorMsg(failed > 0 ? failed + " 个文件解析失败，未纳入本次纪要" : null);
-        t.setCostMs(System.currentTimeMillis() - start);
-        t.setFinishedAt(LocalDateTime.now());
-        t.setCurrentFile(null);
-        taskMapper.updateById(t);
-        clearCurrentFile(t);
+        task.setStatus(failed > 0 ? "PARTIAL_SUCCESS" : "SUCCESS");
+        task.setStage("DONE");
+        task.setProgress(100);
+        task.setErrorMsg(failed > 0 ? failed + " 个文件解析失败，未纳入本次纪要" : null);
+        task.setCostMs(System.currentTimeMillis() - start);
+        task.setFinishedAt(LocalDateTime.now());
+        task.setCurrentFile(null);
+        taskMapper.updateById(task);
+        clearCurrentFile(task);
         log.info("批量任务完成 taskNo={} succeeded={} failed={} cost={}ms minutes={}",
-                t.getTaskNo(), succeeded, failed, t.getCostMs(), minutesId);
+                task.getTaskNo(), succeeded, failed, task.getCostMs(), minutesId);
     }
 
-    private void processBatchItem(AiTask t, Meeting meeting, AiBatchItem item,
+    private void processBatchItem(AiTask task, Meeting meeting, AiBatchItem item,
                                   List<String> names, int index, int total) throws Exception {
         boolean audio = "AUDIO".equals(item.getCategory());
         item.setStatus(audio ? "TRANSCRIBING" : "EXTRACTING");
         item.setStage(audio ? "TRANSCRIBE" : "READ");
         item.setProgress(5);
         batchItemMapper.updateById(item);
-        t.setStatus(audio ? "TRANSCRIBING" : "EXTRACTING");
-        t.setStage(audio ? "TRANSCRIBE" : "EXTRACT");
-        taskMapper.updateById(t);
+        task.setStatus(audio ? "TRANSCRIBING" : "EXTRACTING");
+        task.setStage(audio ? "TRANSCRIBE" : "EXTRACT");
+        taskMapper.updateById(task);
         updateFileStatus(item.getFileId(), item.getStatus(), null);
 
         MeetingFile file = fileMapper.selectById(item.getFileId());
@@ -346,23 +346,23 @@ public class AiTaskRunner {
         item.setStatus("EXTRACTING");
         item.setStage("EXTRACT");
         batchItemMapper.updateById(item);
-        t.setStatus("EXTRACTING");
-        t.setStage("EXTRACT");
-        taskMapper.updateById(t);
+        task.setStatus("EXTRACTING");
+        task.setStage("EXTRACT");
+        taskMapper.updateById(task);
 
         List<AiMinutesJson> parts = new ArrayList<>();
         for (int i = 0; i < chunks.size(); i++) {
-            parts.add(pipeline.extract(t.getId(), meeting, chunks.get(i), i + 1, chunks.size(), names));
+            parts.add(pipeline.extract(task.getId(), meeting, chunks.get(i), i + 1, chunks.size(), names));
             item.setProgress(15 + (int) Math.round((i + 1) * 70.0 / chunks.size()));
             batchItemMapper.updateById(item);
             // 逐块续期，避免长文件被超时回收
             int base = 5 + (int) Math.round(index * 70.0 / total);
             int span = (int) Math.round(70.0 / total);
-            t.setProgress(Math.min(75, base + (int) Math.round(item.getProgress() * span / 100.0)));
-            taskMapper.updateById(t);
+            task.setProgress(Math.min(75, base + (int) Math.round(item.getProgress() * span / 100.0)));
+            taskMapper.updateById(task);
         }
 
-        AiMinutesJson part = pipeline.merge(t.getId(), meeting, parts);
+        AiMinutesJson part = pipeline.merge(task.getId(), meeting, parts);
         attachSource(part, item.getFileName());
         item.setExtractJson(objectMapper.writeValueAsString(part));
         item.setStatus("SUCCESS");
@@ -372,21 +372,21 @@ public class AiTaskRunner {
         batchItemMapper.updateById(item);
         updateFileStatus(item.getFileId(), "SUCCESS", null);
         log.info("批量文件完成 taskNo={} file={} chunks={}",
-                t.getTaskNo(), item.getFileName(), chunks.size());
+                task.getTaskNo(), item.getFileName(), chunks.size());
     }
 
-    private void failTask(AiTask t, Exception e, long start) {
+    private void failTask(AiTask task, Exception e, long start) {
         String msg = errorMessage(e);
-        t.setStatus("FAILED");
-        t.setErrorMsg(msg.length() > 900 ? msg.substring(0, 900) : msg);
-        t.setCostMs(System.currentTimeMillis() - start);
-        t.setFinishedAt(LocalDateTime.now());
-        t.setCurrentFile(null);
-        taskMapper.updateById(t);
-        clearCurrentFile(t);
+        task.setStatus("FAILED");
+        task.setErrorMsg(msg.length() > 900 ? msg.substring(0, 900) : msg);
+        task.setCostMs(System.currentTimeMillis() - start);
+        task.setFinishedAt(LocalDateTime.now());
+        task.setCurrentFile(null);
+        taskMapper.updateById(task);
+        clearCurrentFile(task);
 
-        if (isBatch(t)) {
-            for (AiBatchItem item : loadItems(t.getTaskNo())) {
+        if (isBatch(task)) {
+            for (AiBatchItem item : loadItems(task.getTaskNo())) {
                 if (!"SUCCESS".equals(item.getStatus())) {
                     item.setStatus("FAILED");
                     item.setStage("FAILED");
@@ -396,7 +396,7 @@ public class AiTaskRunner {
                 }
             }
         } else {
-            markFileStatus(t.getTaskNo(), "FAILED", msg.length() > 500 ? msg.substring(0, 500) : msg);
+            markFileStatus(task.getTaskNo(), "FAILED", msg.length() > 500 ? msg.substring(0, 500) : msg);
         }
     }
 
@@ -415,8 +415,8 @@ public class AiTaskRunner {
 
     /* ================= 通用 ================= */
 
-    private boolean isBatch(AiTask t) {
-        return t.getBatchTotal() != null && t.getBatchTotal() > 0;
+    private boolean isBatch(AiTask task) {
+        return task.getBatchTotal() != null && task.getBatchTotal() > 0;
     }
 
     private int safe(Integer value) {
@@ -578,23 +578,23 @@ public class AiTaskRunner {
             }
         }
         meetingService.participantUsers(meeting.getId())
-                .forEach(u -> names.putIfAbsent(u.getId(), u.getName()));
+                .forEach(user -> names.putIfAbsent(user.getId(), user.getName()));
         return names.entrySet().stream()
                 .map(e -> new UserRef(e.getKey(), e.getValue()))
                 .toList();
     }
 
-    private void step(AiTask t, String status, String stage, int progress) {
-        t.setStatus(status);
-        t.setStage(stage);
-        t.setProgress(progress);
-        taskMapper.updateById(t);
+    private void step(AiTask task, String status, String stage, int progress) {
+        task.setStatus(status);
+        task.setStage(stage);
+        task.setProgress(progress);
+        taskMapper.updateById(task);
     }
 
     /** updateById 会忽略 null 字段，current_file 需要显式置空 */
-    private void clearCurrentFile(AiTask t) {
+    private void clearCurrentFile(AiTask task) {
         taskMapper.update(null, Wrappers.<AiTask>lambdaUpdate()
-                .eq(AiTask::getId, t.getId())
+                .eq(AiTask::getId, task.getId())
                 .set(AiTask::getCurrentFile, null));
     }
 }

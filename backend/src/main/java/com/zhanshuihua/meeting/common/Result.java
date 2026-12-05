@@ -13,11 +13,11 @@ public class Result<T> {
     private T data;
 
     public static <T> Result<T> ok(T data) {
-        Result<T> r = new Result<>();
-        r.setCode(0);
-        r.setMessage("ok");
-        r.setData(data);
-        return r;
+        Result<T> result = new Result<>();
+        result.setCode(0);
+        result.setMessage("ok");
+        result.setData(data);
+        return result;
     }
 
     public static <T> Result<T> ok() {
@@ -25,10 +25,10 @@ public class Result<T> {
     }
 
     public static <T> Result<T> fail(int code, String message) {
-        Result<T> r = new Result<>();
-        r.setCode(code);
-        r.setMessage(message);
-        return r;
+        Result<T> result = new Result<>();
+        result.setCode(code);
+        result.setMessage(message);
+        return result;
     }
 
     public static <T> Result<T> fail(String message) {

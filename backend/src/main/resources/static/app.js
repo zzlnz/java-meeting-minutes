@@ -749,8 +749,8 @@
         <div class="row"><b id="uploadText">0%</b><span class="muted">正在上传…</span></div>
         <div class="bar"><i id="uploadBar"></i></div>
       </div>
-      <input type="file" id="fileInputMulti" accept=".mp3,.m4a,.wav,.aac,.amr,.webm,.ogg,.mp4,.txt" multiple hidden>
-      <div class="hint-line">支持 mp3/m4a/wav/aac/amr/webm/ogg/mp4 录音与 txt 文字稿，可多选；勾选文件后点「批量整理纪要」会生成一份统一纪要草稿。</div>
+      <input type="file" id="fileInputMulti" accept=".mp3,.m4a,.wav,.aac,.amr,.webm,.ogg,.mp4,.txt,.md" multiple hidden>
+      <div class="hint-line">支持 mp3/m4a/wav/aac/amr/webm/ogg/mp4 录音与 txt/md 文字稿，可多选；勾选文件后点「批量整理纪要」会生成一份统一纪要草稿。</div>
     </div>`;
   }
 
@@ -1692,7 +1692,7 @@
         toast('已有任务在后台执行，可在右下角查看进度');
         return;
       }
-      const task = await api('/api/ai/task?meetingId=' + id, { method: 'POST' });
+      const task = await api('/api/ai/task?meetingId=' + id + '&operatorId=' + user.id, { method: 'POST' });
       trackTask(task, state.meeting ? state.meeting.title : '');
     } catch (e) {
       toast(e.message, 'err');
@@ -1928,6 +1928,78 @@
     });
   }
 
+  function createTaskCard(task) {
+    const card = document.createElement('div');
+    card.className = 'task-card';
+    card.dataset.act = 'task-open';
+    card.dataset.task = task.taskNo;
+    card.title = '点击查看任务所属会议';
+    card.innerHTML = `
+      <div class="task-head">
+        <span class="task-wave"><i></i><i></i><i></i></span>
+        <b></b>
+        <button class="task-close" data-act="task-dismiss" title="关闭" hidden>×</button>
+      </div>
+      <div class="task-meta"></div>
+      <div class="task-bar"><i></i></div>
+      <div class="task-error" hidden></div>`;
+    card.querySelector('.task-close').dataset.task = task.taskNo;
+    return card;
+  }
+
+  function updateTaskCard(card, task) {
+    const running = isAiRunning(task.status);
+    const partial = task.status === 'PARTIAL_SUCCESS';
+    const percent = (task.status === 'SUCCESS' || partial) ? 100 : Math.min(100, task.progress || 0);
+    const stageText = task.stage ? (STAGES[task.stage] || task.stage) : (STAGES[task.status] || task.status);
+    const cls = task.status === 'SUCCESS' ? 'ok' : (task.status === 'FAILED' ? 'bad' : (partial ? 'warn' : 'run'));
+
+    let meta;
+    if (running) {
+      meta = stageText + ' · ' + percent + '%';
+      if (task.batchTotal > 0) {
+        const done = (task.batchSucceeded || 0) + (task.batchFailed || 0);
+        meta += ' · ' + done + '/' + task.batchTotal + ' 文件';
+        if (task.currentFile) meta += ' · ' + task.currentFile;
+      }
+    } else if (task.status === 'SUCCESS') {
+      meta = task.batchTotal > 0
+        ? '批量完成 ' + task.batchSucceeded + '/' + task.batchTotal + ' 个文件，点击查看结果'
+        : '整理完成，点击查看草稿';
+    } else if (partial) {
+      meta = '部分完成 ' + task.batchSucceeded + '/' + task.batchTotal + '，' + task.batchFailed + ' 个文件失败';
+    } else {
+      meta = '整理失败';
+    }
+
+    card.className = 'task-card ' + cls;
+    card.dataset.task = task.taskNo;
+    card.querySelector('.task-head b').textContent = taskTitle(task);
+
+    const closeButton = card.querySelector('.task-close');
+    closeButton.dataset.task = task.taskNo;
+    closeButton.hidden = running;
+
+    const metaNode = card.querySelector('.task-meta');
+    if (metaNode.textContent !== meta) metaNode.textContent = meta;
+    metaNode.title = task.currentFile || '';
+
+    const bar = card.querySelector('.task-bar i');
+    const width = Math.max(2, percent) + '%';
+    if (bar.style.width !== width) bar.style.width = width;
+
+    const errorNode = card.querySelector('.task-error');
+    const errorText = (task.status === 'FAILED' || partial) && task.errorMsg
+      ? String(task.errorMsg).slice(0, 70) : '';
+    if (errorText) {
+      if (errorNode.textContent !== errorText) errorNode.textContent = errorText;
+      errorNode.hidden = false;
+    } else {
+      errorNode.hidden = true;
+      errorNode.textContent = '';
+    }
+  }
+
   function renderTaskDock() {
     const dock = $('#taskDock');
     if (!dock) return;
@@ -1937,43 +2009,23 @@
       dock.innerHTML = '';
       return;
     }
-    dock.innerHTML = items.map((t) => {
-      const running = isAiRunning(t.status);
-      const partial = t.status === 'PARTIAL_SUCCESS';
-      const percent = (t.status === 'SUCCESS' || partial) ? 100 : Math.min(100, t.progress || 0);
-      const stageText = t.stage ? (STAGES[t.stage] || t.stage) : (STAGES[t.status] || t.status);
-      const cls = t.status === 'SUCCESS' ? 'ok' : (t.status === 'FAILED' ? 'bad' : (partial ? 'warn' : 'run'));
-      let meta;
-      if (running) {
-        if (t.batchTotal > 0) {
-          const done = (t.batchSucceeded || 0) + (t.batchFailed || 0);
-          meta = esc(stageText) + ' · ' + done + '/' + t.batchTotal + ' 文件';
-          if (t.currentFile) meta += ' · ' + esc(t.currentFile);
-          meta += ' · ' + percent + '%';
-        } else {
-          meta = esc(stageText) + ' · ' + percent + '%';
-        }
-      } else if (t.status === 'SUCCESS') {
-        meta = t.batchTotal > 0
-          ? '批量完成 ' + t.batchSucceeded + '/' + t.batchTotal + ' 个文件，点击查看结果'
-          : '整理完成，点击查看草稿';
-      } else if (partial) {
-        meta = '部分完成 ' + t.batchSucceeded + '/' + t.batchTotal + '，' + t.batchFailed + ' 个文件失败';
-      } else {
-        meta = '整理失败';
+
+    // 增量更新已有卡片：轮询只改文字和进度，不重建 DOM，避免反复触发 dockIn 动画与高度抖动
+    const existing = new Map();
+    Array.from(dock.children).forEach((card) => existing.set(card.dataset.task, card));
+    const keep = new Set();
+    items.forEach((task) => {
+      let card = existing.get(task.taskNo);
+      if (!card) {
+        card = createTaskCard(task);
+        dock.appendChild(card);
       }
-      return `<div class="task-card ${cls}" data-act="task-open" data-task="${esc(t.taskNo)}" title="点击查看任务所属会议">
-        <div class="task-head">
-          <span class="task-wave"><i></i><i></i><i></i></span>
-          <b>${esc(taskTitle(t))}</b>
-          ${running ? '' : `<button class="task-close" data-act="task-dismiss" data-task="${esc(t.taskNo)}" title="关闭">×</button>`}
-        </div>
-        <div class="task-meta">${meta}</div>
-        <div class="task-bar"><i style="width:${Math.max(2, percent)}%"></i></div>
-        ${(t.status === 'FAILED' || partial) && t.errorMsg
-          ? `<div class="task-error">${esc(String(t.errorMsg).slice(0, 70))}</div>` : ''}
-      </div>`;
-    }).join('');
+      updateTaskCard(card, task);
+      keep.add(card);
+    });
+    Array.from(dock.children).forEach((card) => {
+      if (!keep.has(card)) card.remove();
+    });
     dock.classList.add('show');
   }
 
@@ -2053,7 +2105,7 @@
         toast('会议信息已更新');
         await openMeeting(m.id);
       } else {
-        const newId = await api('/api/meeting', { method: 'POST', body: body });
+        const newId = await api('/api/meeting?organizerId=' + user.id, { method: 'POST', body: body });
         toast('会议已创建，可点击「开始会议」');
         await openMeeting(newId);
       }
@@ -3708,7 +3760,7 @@
           break;
         }
         case 'scan-overdue': {
-          const r = await api('/api/todo/scan-overdue', { method: 'POST' });
+          const r = await api('/api/todo/scan-overdue?operatorId=' + user.id, { method: 'POST' });
           toast('扫描完成，' + r.count + ' 条待办转为逾期');
           await refreshTodoView();
           break;

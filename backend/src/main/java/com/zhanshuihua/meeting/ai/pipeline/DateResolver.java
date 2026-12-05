@@ -28,85 +28,85 @@ public class DateResolver {
         if (dueText == null || dueText.isBlank() || base == null) {
             return null;
         }
-        String s = dueText.replaceAll("\\s+", "")
+        String normalizedText = dueText.replaceAll("\\s+", "")
                 .replace("之前", "").replace("以前", "").replace("前", "");
 
         LocalDate baseDate = base.toLocalDate();
 
-        if (s.contains("大后天")) {
+        if (normalizedText.contains("大后天")) {
             return at(baseDate.plusDays(3));
         }
-        if (s.contains("后天")) {
+        if (normalizedText.contains("后天")) {
             return at(baseDate.plusDays(2));
         }
-        if (s.contains("明天") || s.contains("明日")) {
+        if (normalizedText.contains("明天") || normalizedText.contains("明日")) {
             return at(baseDate.plusDays(1));
         }
-        if (s.contains("今天") || s.contains("今日")) {
+        if (normalizedText.contains("今天") || normalizedText.contains("今日")) {
             return at(baseDate);
         }
 
-        Matcher m = DAYS_AFTER.matcher(s);
-        if (m.find()) {
-            return at(baseDate.plusDays(parseNumber(m.group(1))));
+        Matcher matcher = DAYS_AFTER.matcher(normalizedText);
+        if (matcher.find()) {
+            return at(baseDate.plusDays(parseNumber(matcher.group(1))));
         }
 
-        if (s.contains("一周内") || s.contains("一周以内") || s.contains("1周内")) {
+        if (normalizedText.contains("一周内") || normalizedText.contains("一周以内") || normalizedText.contains("1周内")) {
             return at(baseDate.plusWeeks(1));
         }
 
-        m = NEXT_NEXT_WEEK.matcher(s);
-        if (m.find()) {
-            return at(mondayOf(baseDate).plusWeeks(2).plusDays(weekIndex(m.group(1)) - 1));
+        matcher = NEXT_NEXT_WEEK.matcher(normalizedText);
+        if (matcher.find()) {
+            return at(mondayOf(baseDate).plusWeeks(2).plusDays(weekIndex(matcher.group(1)) - 1));
         }
-        m = NEXT_WEEK.matcher(s);
-        if (m.find()) {
-            return at(mondayOf(baseDate).plusWeeks(1).plusDays(weekIndex(m.group(1)) - 1));
+        matcher = NEXT_WEEK.matcher(normalizedText);
+        if (matcher.find()) {
+            return at(mondayOf(baseDate).plusWeeks(1).plusDays(weekIndex(matcher.group(1)) - 1));
         }
-        m = THIS_WEEK.matcher(s);
-        if (m.find()) {
-            LocalDate d = mondayOf(baseDate).plusDays(weekIndex(m.group(1)) - 1);
-            if (d.isBefore(baseDate)) {
-                d = d.plusWeeks(1);
+        matcher = THIS_WEEK.matcher(normalizedText);
+        if (matcher.find()) {
+            LocalDate date = mondayOf(baseDate).plusDays(weekIndex(matcher.group(1)) - 1);
+            if (date.isBefore(baseDate)) {
+                date = date.plusWeeks(1);
             }
-            return at(d);
+            return at(date);
         }
 
-        m = NEXT_MONTH_DAY.matcher(s);
-        if (m.find()) {
+        matcher = NEXT_MONTH_DAY.matcher(normalizedText);
+        if (matcher.find()) {
             LocalDate nextMonth = baseDate.plusMonths(1);
-            return at(nextMonth.withDayOfMonth(Math.min(parseNumber(m.group(1)), nextMonth.lengthOfMonth())));
+            return at(nextMonth.withDayOfMonth(Math.min(parseNumber(matcher.group(1)), nextMonth.lengthOfMonth())));
         }
-        m = THIS_MONTH_DAY.matcher(s);
-        if (m.find()) {
-            int day = Math.min(parseNumber(m.group(1)), baseDate.lengthOfMonth());
-            LocalDate d = baseDate.withDayOfMonth(day);
-            return at(d.isBefore(baseDate) ? d.plusMonths(1) : d);
+        matcher = THIS_MONTH_DAY.matcher(normalizedText);
+        if (matcher.find()) {
+            int day = Math.min(parseNumber(matcher.group(1)), baseDate.lengthOfMonth());
+            LocalDate date = baseDate.withDayOfMonth(day);
+            return at(date.isBefore(baseDate) ? date.plusMonths(1) : date);
         }
 
-        m = ABS_MONTH_DAY.matcher(s);
-        if (m.find()) {
-            int month = Integer.parseInt(m.group(1));
-            int day = Integer.parseInt(m.group(2));
+        matcher = ABS_MONTH_DAY.matcher(normalizedText);
+        if (matcher.find()) {
+            int month = Integer.parseInt(matcher.group(1));
+            int day = Integer.parseInt(matcher.group(2));
             if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-                LocalDate d = LocalDate.of(baseDate.getYear(), month,
+                LocalDate date = LocalDate.of(baseDate.getYear(), month,
                         Math.min(day, LocalDate.of(baseDate.getYear(), month, 1).lengthOfMonth()));
-                return at(d.isBefore(baseDate) ? d.plusYears(1) : d);
+                return at(date.isBefore(baseDate) ? date.plusYears(1) : date);
             }
         }
 
-        if (s.contains("月底") || s.contains("月末")) {
+        if (normalizedText.contains("月底") || normalizedText.contains("月末")) {
             return at(baseDate.with(TemporalAdjusters.lastDayOfMonth()));
         }
-        if (s.contains("下月初")) {
+        if (normalizedText.contains("下月初")) {
             return at(baseDate.plusMonths(1).withDayOfMonth(1));
         }
 
-        m = BARE_DAY.matcher(s);
-        if (m.find()) {
-            int day = Math.min(parseNumber(m.group(1)), baseDate.lengthOfMonth());
-            LocalDate d = baseDate.withDayOfMonth(day);
-            return at(d.isBefore(baseDate) ? d.plusMonths(1) : d);
+        matcher = BARE_DAY.matcher(normalizedText);
+        if (matcher.find()) {
+            int day = Math.min(parseNumber(matcher.group(1)), baseDate.lengthOfMonth());
+            LocalDate date = baseDate.withDayOfMonth(day);
+            return at(date.isBefore(baseDate) ? date.plusMonths(1) : date);
         }
 
         return null;

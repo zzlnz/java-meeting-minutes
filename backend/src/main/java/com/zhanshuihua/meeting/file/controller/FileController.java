@@ -9,6 +9,7 @@ import com.zhanshuihua.meeting.file.dto.FileForm;
 import com.zhanshuihua.meeting.file.dto.FileVO;
 import com.zhanshuihua.meeting.file.service.FileService;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpRange;
@@ -57,7 +58,7 @@ public class FileController {
     @PostMapping("/upload")
     public Result<Map<String, Object>> upload(@RequestParam Long meetingId,
                                               @RequestParam("files") MultipartFile[] files,
-                                              @RequestParam(required = false, defaultValue = "1") Long uploadedBy) {
+                                              @RequestParam Long uploadedBy) {
         List<Long> ids = fileService.upload(meetingId, files, uploadedBy);
         return Result.ok(Map.of("count", ids.size(), "ids", ids));
     }
@@ -67,7 +68,7 @@ public class FileController {
     public Result<BatchPrecheckVO> batchPrecheck(
             @RequestParam Long meetingId,
             @RequestParam(required = false) List<Long> fileIds,
-            @RequestParam(required = false, defaultValue = "1") Long operatorId) {
+            @RequestParam Long operatorId) {
         return Result.ok(fileService.batchPrecheck(meetingId, fileIds, operatorId));
     }
 
@@ -75,29 +76,29 @@ public class FileController {
     @PostMapping("/batch-parse")
     public Result<AiTaskVO> batchParse(
             @RequestParam Long meetingId,
-            @RequestBody BatchParseForm form,
-            @RequestParam(required = false, defaultValue = "1") Long operatorId) {
+            @RequestBody @Valid BatchParseForm form,
+            @RequestParam Long operatorId) {
         return Result.ok(fileService.batchParse(meetingId, form.getFileIds(), operatorId));
     }
 
     @PutMapping("/{id}")
     public Result<Void> update(@PathVariable Long id,
-                               @RequestBody FileForm form,
-                               @RequestParam(required = false, defaultValue = "1") Long operatorId) {
+                               @RequestBody @Valid FileForm form,
+                               @RequestParam Long operatorId) {
         fileService.update(id, form, operatorId);
         return Result.ok();
     }
 
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id,
-                               @RequestParam(required = false, defaultValue = "1") Long operatorId) {
+                               @RequestParam Long operatorId) {
         fileService.delete(id, operatorId);
         return Result.ok();
     }
 
     @PostMapping("/batch-delete")
     public Result<Map<String, Integer>> batchDelete(@RequestBody List<Long> ids,
-                                                    @RequestParam(required = false, defaultValue = "1") Long operatorId) {
+                                                    @RequestParam Long operatorId) {
         return Result.ok(Map.of("count", fileService.batchDelete(ids, operatorId)));
     }
 
@@ -168,7 +169,7 @@ public class FileController {
     /** 用该文件作为输入，创建一次 AI 解析任务 */
     @PostMapping("/{id}/parse")
     public Result<AiTaskVO> parse(@PathVariable Long id,
-                                  @RequestParam(required = false, defaultValue = "1") Long operatorId) {
+                                  @RequestParam Long operatorId) {
         return Result.ok(fileService.parse(id, operatorId));
     }
 }

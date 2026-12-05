@@ -1,6 +1,7 @@
 # 技术决策（DECISIONS）
 
-> 快照日期：2026-11-14
+> 快照日期：**2026-12-03**
+> 数字口径见 [FACTS.md](FACTS.md)；文档同步规则见 [DOC_SYNC.md](DOC_SYNC.md)。
 > 记录目的：避免后续 Agent 重复尝试已失败方案，或误把“现状”当成“最佳实践”。
 > 标注“现状”的条目不是推荐方案；标注“待确认”的条目没有足够代码/文档证据，不能替项目下结论。
 
@@ -19,7 +20,7 @@
 - 状态：已采用，当前有效。
 - 依据：`backend/src/main/resources/static/index.html`、`demo.html`、`app.html`、`app.js`、`app.css`；`pom.xml` 无前端插件。
 - 理由（现有 README 写明）：无构建、无 CDN、局域网可离线演示；课程答辩环境不需要 Node 构建链。
-- 代价：`app.js` 约 1719 行、全局 `state`、手写事件委托；大改时容易耦合。可以拆模块，但不要在没有构建工具的情况下引入 JSX/TypeScript。
+- 代价：`app.js` 约 3975 行、全局 `state`、手写事件委托；大改时容易耦合。可以拆模块，但不要在没有构建工具的情况下引入 JSX/TypeScript。
 - 不要做：不要引入 Vue/React/Element Plus 后只改一半；当前没有构建配置，混用会直接导致页面打不开。
 
 ### D-003 AI 只产草稿，人工确认后才写业务状态
@@ -72,13 +73,13 @@
 - 影响：编辑时隐藏结束时间字段；提交 `PUT`；新建提交 `POST`；标题/部门/开始时间/地点/参会人共用。
 - 不要做：不要为“编辑”单独复制一份弹窗代码。
 
-### D-009 摘要上限手动 2000 字；AI 识别也按 2000 字校验
+### D-009 摘要上限统一 2000 字
 
-- 状态：已采用。
-- 依据：`MinutesService.MAX_SUMMARY_LENGTH=2000`、`MinutesSummaryAiService.MAX_SUMMARY_LENGTH=2000`、前端 `maxlength="2000"`。
+- 状态：已采用；**2026-11-14 后已统一**。
+- 依据：`MinutesService.MAX_SUMMARY_LENGTH=2000`、`MinutesSummaryAiService.MAX_SUMMARY_LENGTH=2000`、`MinutesPipeline.MAX_SUMMARY_LENGTH=2000`、前端 `maxlength="2000"`。
 - 理由：数据库 `summary TEXT`，但产品要求“摘要不要无限长”；2000 字足够覆盖一场短会，也能让前端计数可控。
-- 影响：手动保存、AI 识别都会在 2000 字处拒绝；前端有 `0/2000` 计数。
-- **未统一**：AI 流水线 `MinutesPipeline.normalize` 会把 AI 摘要截到 300 字；这与手动 2000 字不一致，是现状而不是已论证的决策。是否统一需产品/答辩口径确认（见 D-014）。
+- 影响：手动保存、AI 识别、AI 流水线归一化都会在 2000 字处截断/拒绝；前端有 `0/2000` 计数。
+- 历史：早期 AI 流水线曾截 300 字，与手动 2000 字不一致；该差异已修复，**不要再按“300 字”实现或描述**。
 
 ### D-010 `topics/decisions` 用 LONGTEXT 存 JSON 字符串，不用 MySQL JSON 类型
 
@@ -104,14 +105,14 @@
 - 不要做：不要假设数据库会帮你级联删除；不要直接 `DELETE meeting` 而留下参会人/纪要/待办孤儿数据。
 - 待确认：是否要补外键，需评估现有数据质量和演示脚本。
 
-### D-013 登录只用 BCrypt，不引入完整 Spring Security / Session / Token
+### D-013 登录：BCrypt + 演示级 Session/Cookie + 拦截器，仍不引入完整 Spring Security
 
 - 状态：现状（课程演示级），不是生产方案。
-- 依据：`pom.xml` 只有 `spring-security-crypto`；`AuthService` 只校验账号密码；前端 `localStorage` 存 `UserVO`；请求通过 `userId` 等参数传身份。
-- 理由（现有 README）：课程演示、减少配置；答辩重点在业务和 AI，不在安全框架。
-- 风险：身份可伪造；接口可被直接调用；没有 CSRF/会话过期/统一鉴权。已补接口级校验：会议删除/状态（组织者/ADMIN）、待办更新/删除（创建人/派发人/ADMIN）、待办列表 `viewerId`（普通员工仅本人相关）；上传、组织、通知等接口仍未校验。
+- 依据：`pom.xml` 只有 `spring-security-crypto`；`AuthService` 校验账号 + BCrypt；`AuthController` 写 HttpSession（8 小时）与 HttpOnly Cookie；`LoginInterceptor` 拦截写请求，校验身份存在且 `status != 0`；前端仍以 `localStorage.meetingUser` 为主。
+- 理由：课程需要演示 Session/Cookie/Filter/Interceptor 等 JavaEE 组件，同时不引入整套 Security 的配置成本；答辩重点在业务和 AI。
+- 风险：身份仍可伪造（Session 优先，但 query 参数 `operatorId/userId/creatorId` 也接受）；没有 CSRF、权限模型、统一角色校验；`/api/search`、`/api/statistics` 无数据范围过滤。已补接口级校验：会议编辑/删除/状态、纪要编辑/发布、待办派发/改派/执行、文件上传/删除/解析、用户/部门写操作。
 - 不要做：不要把当前权限描述为“已实现认证授权”；不要在文档/答辩中写“生产可用”。
-- 后续若要改：优先加统一拦截器/过滤器 + Session 或 Token，再逐个接口补角色校验；这是跨模块改造，不能只改前端。
+- 后续若要改：用 Spring Security + JWT/Session 替换 `LoginInterceptor` 的身份解析，再逐个接口补角色与数据范围；这是跨模块改造，不能只改前端。
 
 ### D-014 无 Redis / 消息队列 / 向量库 / RAG
 
@@ -205,34 +206,93 @@
 - 影响：文件解析、任务重试、直接创建任务三条路径统一；E2E 实测任务 12.7 秒完成。
 - 不要做：不要在事务方法内直接调用 `@Async` 方法并依赖它立即读到未提交数据。
 
+### D-026 网页录音：MediaRecorder + 文件上传 + 转写分句
+
+- 状态：已采用。
+- 依据：`app.js startRecording/stopRecording/renderRecBar`；`meeting_file.transcript_segments`；`FileService` 白名单含 `webm/ogg/mp4`。
+- 理由：答辩现场不方便准备外部录音设备；浏览器录音可直接进入同一套文件/解析链路。
+- 影响：录音中刷新/关闭有 `beforeunload` 提醒；停止后上传为音频文件；会议结束后可一键整理；ASR 分句用于录音与文字稿联动。
+- 限制：依赖浏览器 `MediaRecorder` 与麦克风权限；Firefox/Safari 的编码格式不同，已按 `audio/webm|mp4|ogg` 兼容。
+
+### D-027 全局搜索用 JdbcTemplate + LIKE，不引入全文索引
+
+- 状态：已采用（课程演示范围）。
+- 依据：`search/SearchService` 用 `JdbcTemplate` 对 `meeting.title`、`meeting_minutes.summary/topics/decisions`、`todo_item.content`、`meeting_file.content` 做 `LIKE`；`/api/search`。
+- 理由：数据量小，避免引入 Elasticsearch/全文索引；四类结果足够支撑“搜索 ⌘K”演示。
+- 影响：关键词前后模糊匹配；`%/_` 已转义；`limit` 上限 20；无权限/部门过滤。
+- 不要做：不要把 LIKE 搜索描述为“全文检索”；数据量大时应换全文索引或搜索引擎。
+
+### D-028 会议统计接口作为 Web 组件演示，不强行做前端页面
+
+- 状态：已采用。
+- 依据：`statistics/StatisticsController` 提供 `/api/statistics/meeting-status` 与 `/form`；前端未接入。
+- 理由：课程评分需要展示 `@DateTimeFormat`、`@ModelAttribute`、自定义枚举 Converter；业务价值低于主链，避免为演示加一个半成品页面。
+- 影响：接口只读、无权限校验；答辩时可用 curl/接口文档演示，不要声称“已有统计页面”。
+
+### D-029 JavaEE Web 组件以“可运行示例”方式保留
+
+- 状态：已采用。
+- 依据：`common/web/`（`@WebServlet`、`Filter`、`Interceptor`、`Listener`、redirect/forward）、`common/aop/ServiceTimingAspect`、`MeetingStatusConverter`、`GlobalBindingConfig`。
+- 理由：课程评分包含 Web 组件、SpringMVC 数据绑定/页面跳转、AOP；这些示例不影响主链，但能让评分点“可见、可测”。
+- 影响：`@ServletComponentScan` 已开启；`/legacy/ping` 不经过 Spring MVC；`X-Trace-Id` 写入响应头；AOP 只记日志。
+- 不要做：不要把示例组件接到主链关键路径上；不要为了“架构纯净”删掉它们（会影响答辩得分点）。
+
+### D-030 会议模板类型影响 AI Prompt，不改变业务状态机
+
+- 状态：已采用。
+- 依据：`meeting.template_type`（`GENERAL/REVIEW/WEEKLY/ONE_ON_ONE/RETRO`）；`PromptTemplates.templateInstruction`。
+- 理由：不同会议类型的议题/决策/待办侧重点不同；模板只影响抽取提示，不影响状态流转。
+- 影响：前端新建会议可选模板；AI 抽取时拼入对应指令；手动纪要不受限制。
+
+### D-031 集成测试使用真实 MySQL + 类级事务回滚
+
+- 状态：已采用。
+- 依据：`FullChainIntegrationTest`、`WebComponentsServerTest`；`@SpringBootTest` + `@Transactional`；`@MockBean` 替换 `AiTaskScheduler`/`TodoScheduler`。
+- 理由：单元测试用 Mockito 隔离依赖，覆盖不到 Filter → Interceptor → Controller → Service → Mapper → MySQL 的跨层协作；真实库能验证唯一索引、条件更新、事务回滚。
+- 影响：`mvn test` 需要本地 `meeting_ai` 与 `application-local.yml`；测试类级回滚，但批量原子性用例用 `Propagation.NOT_SUPPORTED` 观察真实回滚，finally 需清理自提交数据。
+- 不要做：不要在集成测试里触发真实 ASR/LLM；两个 Scheduler 必须 mock，避免污染演示库。
+
+### D-032 文档以 FACTS + DOC_SYNC + 检查脚本防止漂移
+
+- 状态：已采用（2026-12-03）。
+- 依据：`docs/ai-context/FACTS.md`、`DOC_SYNC.md`、`check-doc-drift.sh`。
+- 理由：项目多次出现“代码已更新、文档仍写旧数字/旧结论”的问题（测试数、表数、摘要长度、Session、类名）。
+- 影响：结构变化先改 FACTS，再改叙述文档；任务收尾必须跑检查脚本并 PASS。
+- 不要做：不要手改一个数字了事；不要让检查脚本长期 FAIL。
+
 ## 3. 已知限制（不属于“决策”，但不能忘）
 
 | 限制 | 事实 | 影响 |
 |---|---|---|
 | Git 历史起点 | 仓库于 2026-11-14 初始化，之前没有提交记录 | 无法追溯基线之前“为什么改”；后续改动可按提交审查 |
-| 自动化覆盖窄 | 已有 6 类 41 用例；Controller/Mapper/数据库层未覆盖 | 状态机与日期有人名有回归，接口层仍靠手工 |
-| 权限演示级 | 多处 Controller 无用户/角色校验；身份参数可伪造 | 不能作为生产系统；答辩需说明边界 |
-| AI 摘要 300 字 | `MinutesPipeline.normalize` 截 300 | 与手动 2000 字不一致；长会信息损失 |
-| ~~上传转写绕过 FINISHED~~ | 已修复（2026-11-14）：`applyTranscript` 只写转写，`markMinutesPending` 仅允许 `FINISHED → MINUTES_PENDING` | 见 D-023 |
+| 测试覆盖边界 | 14 类/118 用例；Service、Controller、集成链路覆盖较好；纯 Mapper SQL 与前端交互仍靠脚本/手工 | 复杂 SQL、浏览器兼容仍需人工回归 |
+| 权限演示级 | `LoginInterceptor` 只校验身份存在；身份参数可伪造；搜索/统计无范围过滤 | 不能作为生产系统；答辩需说明边界 |
 | AI 草稿创建人固定 1 | `saveAiDraft` 传 `1L` | 非管理员组织者的纪要所有者语义不准 |
 | AI 待办可无负责人 | Prompt 允许 `assignee=""`；前端保存要求非空行有负责人 | 用户需手动指派后才能保存 |
 | 无说话人分离 | 未引入 diarization | 多人会议无法区分“谁说的” |
 | 无结果缓存 | `transcript_hash` 字段预留，代码未使用 | 同会议重复生成会重复调用模型 |
 | 无 SSE | 前端 2 秒轮询 | 进度有延迟；页面关闭后无法实时通知 |
-| 无部门数据范围 | 待办默认全量分页 | 普通员工可看到全局数据（前端“全部”页签） |
+| 搜索无数据范围 | `/api/search` 不做用户/部门过滤 | 任意登录用户可搜全库 |
+| 无部门数据范围 | 待办默认全量分页 | 普通员工“全部”页签可能看到全局数据 |
 | `endTime` 历史字段 | DTO 仍保留，但创建/更新不生效 | 外部调用易误解；不要把它当可用字段 |
-| 逻辑删除配置空转 | `logic-delete-field: deleted`，表无该列 | 删除是物理删除；不要误判为软删除 |
-| 旧文档矛盾 | `docs/待办派发工作流.md` 的 `MANAGER` 取消描述与代码不符 | 以代码为准，后续修正旧文档 |
+| 统计无前端 | 仅 `/api/statistics/**` | 不要声称“已有统计页面” |
+| 集成测试依赖 MySQL | `FullChainIntegrationTest` | CI/换机需先准备数据库 |
+| 前端单文件 | `app.js` 约 3975 行 | 大改易耦合；拆分需评估答辩风险 |
 
 ## 4. 待确认决策（没有足够证据，不能替项目拍板）
 
-1. **AI 摘要长度**：统一到 2000 字，还是保留 300 字并修改手动限制？当前代码是 2000（手动）/300（AI 流水线）/2000（摘要识别）。需要产品/答辩口径。
-2. **数据库是否补外键**：当前无外键；补外键会影响 `reset_demo.sql` 和现有数据清理顺序，需评估。
-3. **Git 初始化**：已于 2026-11-14 执行 `git init -b main`，采用 `docs/GIT_WORKFLOW.md` 的提交规范；不再作为待确认项。历史从基线开始，不能补造之前提交。
-4. **是否清理会议 10–12**：当前库含标题「3」「4」「5」的工作数据；是否保留作为测试证据，还是恢复 README 两场干净数据，需用户决定。
-5. **`TodoService.dispatch` 的确认人语义**：注释写“组织者/管理员”，代码实际是 `creatorId`/ADMIN。要改成会议组织者，还是保持创建人？需产品确认。
-6. **`applyTranscript` 状态语义**：已决定（2026-11-14）——上传不等于结束，必须点「结束会议」；见 D-023。
-7. **前端模块化**：是否拆 `app.js`；当前无构建链，拆分会增加演示环境复杂度，暂不建议在答辩前大改。
+1. **数据库是否补外键**：当前无外键；补外键会影响 `reset_demo.sql` 和现有数据清理顺序，需评估。
+2. **`TodoService.dispatch` 的确认人语义**：注释写“组织者/管理员”，代码实际是 `creatorId`/ADMIN。要改成会议组织者，还是保持创建人？需产品确认。
+3. **前端模块化**：是否拆 `app.js`；当前无构建链，拆分会增加演示环境复杂度，暂不建议在答辩前大改。
+4. **统计页面**：是否给 `/api/statistics/**` 补前端页面；当前只作为 Web 组件演示。
+5. **搜索范围**：是否为 `/api/search` 补“本人/本部门/下级部门”过滤；当前全库可搜。
+
+已不再待确认（已决定）：
+
+- **AI 摘要长度**：已统一 2000 字，见 D-009。
+- **Git 初始化**：已执行 `git init -b main`，历史从基线开始，不能补造之前提交。
+- **`applyTranscript` 状态语义**：上传不等于结束，必须点「结束会议」，见 D-023。
+- **演示数据**：已统一为根目录 5 个真实文件对应的 5 场会议，见 `db/demo_dataset.sql`。
 
 ## 5. 维护规则
 

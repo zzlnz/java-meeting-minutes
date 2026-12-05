@@ -32,20 +32,20 @@ public class DeptController {
 
     @PostMapping
     public Result<Long> create(@RequestBody @Valid DeptForm form,
-                               @RequestParam(required = false) Long operatorId) {
+                               @RequestParam Long operatorId) {
         return Result.ok(deptService.create(form, operatorId));
     }
 
     @PutMapping("/{id}")
     public Result<Void> update(@PathVariable Long id, @RequestBody @Valid DeptForm form,
-                               @RequestParam(required = false) Long operatorId) {
+                               @RequestParam Long operatorId) {
         deptService.update(id, form, operatorId);
         return Result.ok();
     }
 
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id,
-                               @RequestParam(required = false) Long operatorId) {
+                               @RequestParam Long operatorId) {
         deptService.delete(id, operatorId);
         return Result.ok();
     }

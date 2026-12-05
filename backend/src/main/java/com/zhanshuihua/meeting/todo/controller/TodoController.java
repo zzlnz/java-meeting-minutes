@@ -54,55 +54,55 @@ public class TodoController {
 
     @PostMapping
     public Result<Long> create(@RequestBody @Valid TodoForm form,
-                               @RequestParam(required = false, defaultValue = "1") Long creatorId) {
+                               @RequestParam Long creatorId) {
         return Result.ok(todoService.create(form, creatorId));
     }
 
     @PutMapping("/{id}")
     public Result<Void> update(@PathVariable Long id, @RequestBody @Valid TodoForm form,
-                               @RequestParam(required = false) Long operatorId) {
+                               @RequestParam Long operatorId) {
         todoService.update(id, form, operatorId);
         return Result.ok();
     }
 
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id,
-                               @RequestParam(required = false) Long operatorId) {
+                               @RequestParam Long operatorId) {
         todoService.delete(id, operatorId);
         return Result.ok();
     }
 
     @PostMapping("/{id}/dispatch")
     public Result<Void> dispatch(@PathVariable Long id,
-                                 @RequestBody TodoDispatchForm form,
-                                 @RequestParam(required = false, defaultValue = "1") Long operatorId) {
+                                 @RequestBody @Valid TodoDispatchForm form,
+                                 @RequestParam Long operatorId) {
         todoService.dispatch(id, form, operatorId);
         return Result.ok();
     }
 
     @PostMapping("/{id}/reassign")
     public Result<Void> reassign(@PathVariable Long id,
-                                 @RequestBody TodoDispatchForm form,
-                                 @RequestParam(required = false, defaultValue = "1") Long operatorId) {
+                                 @RequestBody @Valid TodoDispatchForm form,
+                                 @RequestParam Long operatorId) {
         todoService.reassign(id, form, operatorId);
         return Result.ok();
     }
 
     @PostMapping("/dispatch-batch")
-    public Result<Map<String, Integer>> batchDispatch(@RequestBody List<TodoDispatchForm> forms,
-                                                      @RequestParam(required = false, defaultValue = "1") Long operatorId) {
+    public Result<Map<String, Integer>> batchDispatch(@RequestBody @Valid List<TodoDispatchForm> forms,
+                                                      @RequestParam Long operatorId) {
         return Result.ok(Map.of("count", todoService.batchDispatch(forms, operatorId)));
     }
 
     @PostMapping("/{id}/status")
     public Result<Void> changeStatus(@PathVariable Long id, @RequestParam String status,
-                                     @RequestParam(required = false, defaultValue = "1") Long operatorId) {
+                                     @RequestParam Long operatorId) {
         todoService.changeStatus(id, status, operatorId);
         return Result.ok();
     }
 
     @PostMapping("/scan-overdue")
-    public Result<Map<String, Integer>> scanOverdue() {
-        return Result.ok(Map.of("count", todoService.scanOverdue()));
+    public Result<Map<String, Integer>> scanOverdue(@RequestParam Long operatorId) {
+        return Result.ok(Map.of("count", todoService.scanOverdue(operatorId)));
     }
 }

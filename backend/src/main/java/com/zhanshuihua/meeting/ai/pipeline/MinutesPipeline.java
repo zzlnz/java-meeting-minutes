@@ -216,8 +216,8 @@ public class MinutesPipeline {
                 conflicts.addAll(part.getConflicts());
             }
         }
-        String s = summary.toString().trim();
-        merged.setSummary(s.length() > MAX_SUMMARY_LENGTH ? s.substring(0, MAX_SUMMARY_LENGTH) : s);
+        String summaryText = summary.toString().trim();
+        merged.setSummary(summaryText.length() > MAX_SUMMARY_LENGTH ? summaryText.substring(0, MAX_SUMMARY_LENGTH) : summaryText);
         merged.setTopics(dedupeTopics(topics));
         merged.setDecisions(dedupeDecisions(decisions));
         merged.setTodos(todos);
@@ -388,8 +388,8 @@ public class MinutesPipeline {
         if (priority == null) {
             return "NORMAL";
         }
-        String p = priority.trim().toUpperCase();
-        return Set.of("HIGH", "NORMAL", "LOW").contains(p) ? p : "NORMAL";
+        String normalizedPriority = priority.trim().toUpperCase();
+        return Set.of("HIGH", "NORMAL", "LOW").contains(normalizedPriority) ? normalizedPriority : "NORMAL";
     }
 
     private void sanitize(AiMinutesJson json) {

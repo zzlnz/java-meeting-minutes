@@ -2,6 +2,7 @@ package com.zhanshuihua.meeting.todo.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -15,8 +16,10 @@ public class TodoForm {
     private Long assigneeId;
 
     @NotBlank(message = "待办内容不能为空")
+    @Size(max = 500, message = "待办内容不能超过 500 字")
     private String content;
 
+    @Size(max = 2000, message = "待办说明不能超过 2000 字")
     private String detail;
 
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")

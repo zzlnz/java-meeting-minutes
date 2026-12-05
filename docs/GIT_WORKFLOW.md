@@ -31,6 +31,7 @@ Verify:
 - [x] mvn -B -DskipTests package
 - [x] node --check backend/src/main/resources/static/app.js
 - [x] GET /api/health
+- [x] bash docs/ai-context/check-doc-drift.sh
 - [x] 手工回归 ...
 
 Refs:
@@ -43,7 +44,7 @@ Refs:
 
 ### scope
 
-`auth`、`org`、`meeting`、`minutes`、`todo`、`notify`、`ai`、`ui`、`db`、`docs`、`build`、`repo`。
+`auth`、`org`、`meeting`、`file`、`minutes`、`todo`、`notify`、`ai`、`search`、`statistics`、`ui`、`db`、`docs`、`build`、`repo`。
 
 ### summary
 
@@ -69,7 +70,9 @@ chore(repo): 初始化 Git 与提交规范
 4. 改前端跑 `node --check backend/src/main/resources/static/app.js`；
 5. 启动服务后 `GET /api/health`（涉及启动/配置/数据库时必做）；
 6. 按 `docs/ai-context/TESTING.md` 第 7 节做对应手工回归；
-7. 更新 `PROGRESS.md` / `ARCHITECTURE.md` / `DECISIONS.md` / `TESTING.md` 中受影响的部分。
+7. 按 `docs/ai-context/DOC_SYNC.md` 更新受影响文档；结构/数字变化先改 `FACTS.md`；
+8. 跑 `bash docs/ai-context/check-doc-drift.sh`，必须 PASS；
+9. 更新 `PROGRESS.md` / `ARCHITECTURE.md` / `DECISIONS.md` / `TESTING.md` 中受影响的部分。
 
 ## 4. 禁止提交的内容
 
@@ -105,6 +108,6 @@ chore(repo): 初始化 Git 与提交规范
 - `backend/src` 源码与静态页面；
 - `db/schema.sql`、`seed.sql`、`reset_demo.sql`、`migration_dispatch.sql`；
 - `docs/` 与 `docs/ai-context/`；
-- `README.md`、`start.sh`、`assets/会议录音.mp3`、`assets/大作业选题.pdf`。
+- `README.md`、`start.sh`、`assets/大作业选题.pdf`；3 段演示音频与 2 份会议笔记按课程要求保留在项目根目录。
 
 基线提交后，任何修改都按上面的 type/scope 规范提交。

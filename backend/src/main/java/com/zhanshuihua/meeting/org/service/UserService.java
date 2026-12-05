@@ -1,5 +1,6 @@
 package com.zhanshuihua.meeting.org.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.zhanshuihua.meeting.common.BizException;
@@ -34,26 +35,29 @@ public class UserService {
     private final SysDeptMapper deptMapper;
 
     public PageResult<UserVO> page(long page, long size, Long deptId, String keyword) {
-        var qw = Wrappers.<SysUser>lambdaQuery();
+        LambdaQueryWrapper<SysUser> queryWrapper = Wrappers.<SysUser>lambdaQuery();
         if (deptId != null) {
-            qw.eq(SysUser::getDeptId, deptId);
+            queryWrapper.eq(SysUser::getDeptId, deptId);
         }
         if (StringUtils.hasText(keyword)) {
             String kw = keyword.trim();
-            qw.and(w -> w.like(SysUser::getName, kw).or().like(SysUser::getAccount, kw));
+            queryWrapper.and(w -> w.like(SysUser::getName, kw).or().like(SysUser::getAccount, kw));
         }
-        qw.orderByAsc(SysUser::getId);
+        queryWrapper.orderByAsc(SysUser::getId);
 
-        Page<SysUser> p = userMapper.selectPage(new Page<>(page, size), qw);
-        return PageResult.of(p.getTotal(), p.getCurrent(), p.getSize(), toVOList(p.getRecords()));
+        long safePage = Math.max(page, 1);
+        long safeSize = Math.min(Math.max(size, 1), 100);
+        Page<SysUser> pageResult = userMapper.selectPage(new Page<>(safePage, safeSize), queryWrapper);
+        return PageResult.of(pageResult.getTotal(), pageResult.getCurrent(),
+                pageResult.getSize(), toVOList(pageResult.getRecords()));
     }
 
     public UserVO detail(Long id) {
-        SysUser u = userMapper.selectById(id);
-        if (u == null) {
+        SysUser user = userMapper.selectById(id);
+        if (user == null) {
             throw new BizException(404, "员工不存在");
         }
-        return toVOList(List.of(u)).get(0);
+        return toVOList(List.of(user)).get(0);
     }
 
     public Long create(UserForm form, Long operatorId) {
@@ -65,54 +69,54 @@ public class UserService {
         }
         checkDept(form.getDeptId());
 
-        SysUser u = new SysUser();
-        u.setDeptId(form.getDeptId());
-        u.setName(form.getName().trim());
-        u.setAccount(form.getAccount().trim());
+        SysUser user = new SysUser();
+        user.setDeptId(form.getDeptId());
+        user.setName(form.getName().trim());
+        user.setAccount(form.getAccount().trim());
         String rawPwd = StringUtils.hasText(form.getPassword()) ? form.getPassword() : "123456";
-        u.setPassword(ENCODER.encode(rawPwd));
-        u.setRole(normalizeRole(form.getRole()));
-        u.setEmail(form.getEmail());
-        u.setStatus(form.getStatus() == null ? 1 : form.getStatus());
-        userMapper.insert(u);
-        return u.getId();
+        user.setPassword(ENCODER.encode(rawPwd));
+        user.setRole(normalizeRole(form.getRole()));
+        user.setEmail(form.getEmail());
+        user.setStatus(form.getStatus() == null ? 1 : form.getStatus());
+        userMapper.insert(user);
+        return user.getId();
     }
 
     public void update(Long id, UserForm form, Long operatorId) {
         checkAdmin(operatorId);
-        SysUser u = userMapper.selectById(id);
-        if (u == null) {
+        SysUser user = userMapper.selectById(id);
+        if (user == null) {
             throw new BizException(404, "员工不存在");
         }
-        if (StringUtils.hasText(form.getAccount()) && !form.getAccount().trim().equals(u.getAccount())) {
+        if (StringUtils.hasText(form.getAccount()) && !form.getAccount().trim().equals(user.getAccount())) {
             Long dup = userMapper.selectCount(Wrappers.<SysUser>lambdaQuery()
                     .eq(SysUser::getAccount, form.getAccount().trim())
                     .ne(SysUser::getId, id));
             if (dup != null && dup > 0) {
                 throw new BizException(409, "账号已存在");
             }
-            u.setAccount(form.getAccount().trim());
+            user.setAccount(form.getAccount().trim());
         }
         if (form.getDeptId() != null) {
             checkDept(form.getDeptId());
-            u.setDeptId(form.getDeptId());
+            user.setDeptId(form.getDeptId());
         }
         if (StringUtils.hasText(form.getName())) {
-            u.setName(form.getName().trim());
+            user.setName(form.getName().trim());
         }
         if (StringUtils.hasText(form.getPassword())) {
-            u.setPassword(ENCODER.encode(form.getPassword()));
+            user.setPassword(ENCODER.encode(form.getPassword()));
         }
         if (StringUtils.hasText(form.getRole())) {
-            u.setRole(normalizeRole(form.getRole()));
+            user.setRole(normalizeRole(form.getRole()));
         }
         if (form.getEmail() != null) {
-            u.setEmail(form.getEmail());
+            user.setEmail(form.getEmail());
         }
         if (form.getStatus() != null) {
-            u.setStatus(form.getStatus());
+            user.setStatus(form.getStatus());
         }
-        userMapper.updateById(u);
+        userMapper.updateById(user);
     }
 
     public void delete(Long id, Long operatorId) {
@@ -124,11 +128,11 @@ public class UserService {
     }
 
     private void checkAdmin(Long operatorId) {
-        SysUser op = operatorId == null ? null : userMapper.selectById(operatorId);
-        if (op == null) {
+        SysUser operator = operatorId == null ? null : userMapper.selectById(operatorId);
+        if (operator == null) {
             throw new BizException(401, "操作人不存在");
         }
-        if (!"ADMIN".equals(op.getRole())) {
+        if (!"ADMIN".equals(operator.getRole())) {
             throw new BizException(403, "只有管理员可以维护员工");
         }
     }
@@ -143,11 +147,11 @@ public class UserService {
         if (!StringUtils.hasText(role)) {
             return "EMPLOYEE";
         }
-        String r = role.trim().toUpperCase();
-        if (!ROLES.contains(r)) {
+        String normalizedRole = role.trim().toUpperCase();
+        if (!ROLES.contains(normalizedRole)) {
             throw new BizException("角色只能是 ADMIN / MANAGER / EMPLOYEE");
         }
-        return r;
+        return normalizedRole;
     }
 
     private List<UserVO> toVOList(List<SysUser> users) {
@@ -160,16 +164,16 @@ public class UserService {
                 : deptMapper.selectBatchIds(deptIds).stream()
                         .collect(Collectors.toMap(SysDept::getId, SysDept::getName));
 
-        return users.stream().map(u -> {
+        return users.stream().map(user -> {
             UserVO vo = new UserVO();
-            vo.setId(u.getId());
-            vo.setDeptId(u.getDeptId());
-            vo.setDeptName(u.getDeptId() == null ? null : deptNames.get(u.getDeptId()));
-            vo.setName(u.getName());
-            vo.setAccount(u.getAccount());
-            vo.setRole(u.getRole());
-            vo.setEmail(u.getEmail());
-            vo.setStatus(u.getStatus());
+            vo.setId(user.getId());
+            vo.setDeptId(user.getDeptId());
+            vo.setDeptName(user.getDeptId() == null ? null : deptNames.get(user.getDeptId()));
+            vo.setName(user.getName());
+            vo.setAccount(user.getAccount());
+            vo.setRole(user.getRole());
+            vo.setEmail(user.getEmail());
+            vo.setStatus(user.getStatus());
             return vo;
         }).collect(Collectors.toList());
     }

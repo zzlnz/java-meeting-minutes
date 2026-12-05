@@ -48,28 +48,28 @@ class MeetingServiceTest {
     @Test
     @DisplayName("组织者可以开始会议")
     void organizerCanStartMeeting() {
-        Meeting m = meeting(1L, "DRAFT", 10L);
-        when(meetingMapper.selectById(1L)).thenReturn(m);
+        Meeting meeting = meeting(1L, "DRAFT", 10L);
+        when(meetingMapper.selectById(1L)).thenReturn(meeting);
         when(userMapper.selectById(10L)).thenReturn(user(10L, "EMPLOYEE"));
 
         service.changeStatus(1L, "ONGOING", 10L);
 
-        assertEquals("ONGOING", m.getStatus());
-        verify(meetingMapper).updateById(m);
+        assertEquals("ONGOING", meeting.getStatus());
+        verify(meetingMapper).updateById(meeting);
     }
 
     @Test
     @DisplayName("结束会议写入实际结束时间")
     void finishingMeetingWritesEndTime() {
-        Meeting m = meeting(1L, "ONGOING", 10L);
-        m.setStartTime(LocalDateTime.now().minusHours(1));
-        when(meetingMapper.selectById(1L)).thenReturn(m);
+        Meeting meeting = meeting(1L, "ONGOING", 10L);
+        meeting.setStartTime(LocalDateTime.now().minusHours(1));
+        when(meetingMapper.selectById(1L)).thenReturn(meeting);
         when(userMapper.selectById(10L)).thenReturn(user(10L, "EMPLOYEE"));
 
         service.changeStatus(1L, "FINISHED", 10L);
 
-        assertEquals("FINISHED", m.getStatus());
-        assertNotNull(m.getEndTime());
+        assertEquals("FINISHED", meeting.getStatus());
+        assertNotNull(meeting.getEndTime());
         verify(notifyService).send(eq(10L), eq("MEETING_FINISHED"), anyString(), anyString(),
                 eq("MEETING"), eq(1L));
     }
@@ -77,8 +77,8 @@ class MeetingServiceTest {
     @Test
     @DisplayName("非组织者不能改会议状态")
     void nonOrganizerCannotChangeStatus() {
-        Meeting m = meeting(1L, "DRAFT", 10L);
-        when(meetingMapper.selectById(1L)).thenReturn(m);
+        Meeting meeting = meeting(1L, "DRAFT", 10L);
+        when(meetingMapper.selectById(1L)).thenReturn(meeting);
         when(userMapper.selectById(11L)).thenReturn(user(11L, "EMPLOYEE"));
 
         BizException ex = assertThrows(BizException.class,
@@ -90,8 +90,8 @@ class MeetingServiceTest {
     @Test
     @DisplayName("已发布会议不能继续流转")
     void publishedMeetingCannotTransition() {
-        Meeting m = meeting(1L, "PUBLISHED", 10L);
-        when(meetingMapper.selectById(1L)).thenReturn(m);
+        Meeting meeting = meeting(1L, "PUBLISHED", 10L);
+        when(meetingMapper.selectById(1L)).thenReturn(meeting);
         when(userMapper.selectById(10L)).thenReturn(user(10L, "EMPLOYEE"));
 
         BizException ex = assertThrows(BizException.class,
@@ -104,8 +104,8 @@ class MeetingServiceTest {
     @Test
     @DisplayName("缺少操作人时拒绝")
     void missingOperatorRejected() {
-        Meeting m = meeting(1L, "DRAFT", 10L);
-        when(meetingMapper.selectById(1L)).thenReturn(m);
+        Meeting meeting = meeting(1L, "DRAFT", 10L);
+        when(meetingMapper.selectById(1L)).thenReturn(meeting);
 
         BizException ex = assertThrows(BizException.class,
                 () -> service.changeStatus(1L, "ONGOING", null));
@@ -116,14 +116,14 @@ class MeetingServiceTest {
     @Test
     @DisplayName("转写回写不推进会议状态")
     void applyTranscriptKeepsStatus() {
-        Meeting m = meeting(1L, "DRAFT", 10L);
-        when(meetingMapper.selectById(1L)).thenReturn(m);
+        Meeting meeting = meeting(1L, "DRAFT", 10L);
+        when(meetingMapper.selectById(1L)).thenReturn(meeting);
 
         service.applyTranscript(1L, "会议全文", "ASR");
 
-        assertEquals("DRAFT", m.getStatus());
-        assertEquals("会议全文", m.getTranscript());
-        verify(meetingMapper).updateById(m);
+        assertEquals("DRAFT", meeting.getStatus());
+        assertEquals("会议全文", meeting.getTranscript());
+        verify(meetingMapper).updateById(meeting);
     }
 
     @Test
@@ -143,30 +143,30 @@ class MeetingServiceTest {
     @Test
     @DisplayName("结束会议时已有草稿纪要直接进入待确认")
     void finishingWithDraftMinutesEntersPending() {
-        Meeting m = meeting(1L, "ONGOING", 10L);
-        m.setStartTime(LocalDateTime.now().minusHours(1));
-        when(meetingMapper.selectById(1L)).thenReturn(m);
+        Meeting meeting = meeting(1L, "ONGOING", 10L);
+        meeting.setStartTime(LocalDateTime.now().minusHours(1));
+        when(meetingMapper.selectById(1L)).thenReturn(meeting);
         when(userMapper.selectById(10L)).thenReturn(user(10L, "EMPLOYEE"));
         when(minutesMapper.selectCount(any())).thenReturn(1L);
 
         service.changeStatus(1L, "FINISHED", 10L);
 
-        assertEquals("MINUTES_PENDING", m.getStatus());
-        assertNotNull(m.getEndTime());
+        assertEquals("MINUTES_PENDING", meeting.getStatus());
+        assertNotNull(meeting.getEndTime());
     }
 
     private Meeting meeting(Long id, String status, Long organizerId) {
-        Meeting m = new Meeting();
-        m.setId(id);
-        m.setStatus(status);
-        m.setOrganizerId(organizerId);
-        return m;
+        Meeting meeting = new Meeting();
+        meeting.setId(id);
+        meeting.setStatus(status);
+        meeting.setOrganizerId(organizerId);
+        return meeting;
     }
 
     private SysUser user(Long id, String role) {
-        SysUser u = new SysUser();
-        u.setId(id);
-        u.setRole(role);
-        return u;
+        SysUser user = new SysUser();
+        user.setId(id);
+        user.setRole(role);
+        return user;
     }
 }

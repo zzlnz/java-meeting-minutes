@@ -65,30 +65,30 @@ class FileServiceTest {
     @Test
     @DisplayName("解析音频时同步会议录音并创建任务")
     void parseAudioSyncsMeetingAndCreatesTask() {
-        MeetingFile f = file(1L, 2L, "AUDIO", "UPLOADED");
-        Meeting m = meeting(2L, 1L);
-        when(fileMapper.selectById(1L)).thenReturn(f);
-        when(meetingService.getMeeting(2L)).thenReturn(m);
+        MeetingFile file = file(1L, 2L, "AUDIO", "UPLOADED");
+        Meeting meeting = meeting(2L, 1L);
+        when(fileMapper.selectById(1L)).thenReturn(file);
+        when(meetingService.getMeeting(2L)).thenReturn(meeting);
         when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
         AiTaskVO task = new AiTaskVO();
         task.setTaskNo("task-1");
-        when(aiTaskService.create(2L)).thenReturn(task);
+        when(aiTaskService.create(2L, 1L)).thenReturn(task);
 
         service.parse(1L, 1L);
 
-        assertEquals("uploads/a.mp3", m.getAudioPath());
-        assertEquals("a.mp3", m.getAudioName());
-        assertEquals("QUEUED", f.getParseStatus());
-        assertEquals("task-1", f.getTaskNo());
-        verify(meetingMapper).updateById(m);
-        verify(fileMapper).updateById(f);
+        assertEquals("uploads/a.mp3", meeting.getAudioPath());
+        assertEquals("a.mp3", meeting.getAudioName());
+        assertEquals("QUEUED", file.getParseStatus());
+        assertEquals("task-1", file.getTaskNo());
+        verify(meetingMapper).updateById(meeting);
+        verify(fileMapper).updateById(file);
     }
 
     @Test
     @DisplayName("解析中的文件不能重复创建任务")
     void parsingFileCannotParseAgain() {
-        MeetingFile f = file(1L, 2L, "AUDIO", "PARSING");
-        when(fileMapper.selectById(1L)).thenReturn(f);
+        MeetingFile file = file(1L, 2L, "AUDIO", "PARSING");
+        when(fileMapper.selectById(1L)).thenReturn(file);
         when(meetingService.getMeeting(2L)).thenReturn(meeting(2L, 1L));
         when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
 
@@ -100,8 +100,8 @@ class FileServiceTest {
     @Test
     @DisplayName("非组织者不能解析他人会议文件")
     void nonOrganizerCannotParse() {
-        MeetingFile f = file(1L, 2L, "AUDIO", "UPLOADED");
-        when(fileMapper.selectById(1L)).thenReturn(f);
+        MeetingFile file = file(1L, 2L, "AUDIO", "UPLOADED");
+        when(fileMapper.selectById(1L)).thenReturn(file);
         when(meetingService.getMeeting(2L)).thenReturn(meeting(2L, 1L));
         when(userMapper.selectById(9L)).thenReturn(user(9L, "EMPLOYEE"));
 
@@ -167,12 +167,12 @@ class FileServiceTest {
     @Test
     @DisplayName("标签最多保留 5 个且单个不超过 20 字")
     void tagsAreNormalized() {
-        MeetingFile f = file(1L, 2L, "AUDIO", "UPLOADED");
-        when(fileMapper.selectById(1L)).thenReturn(f);
+        MeetingFile file = file(1L, 2L, "AUDIO", "UPLOADED");
+        when(fileMapper.selectById(1L)).thenReturn(file);
         when(meetingService.getMeeting(2L)).thenReturn(meeting(2L, 1L));
         when(userMapper.selectById(1L)).thenReturn(user(1L, "EMPLOYEE"));
         FileForm form = new FileForm();
-        form.setTags(java.util.List.of("111111111111111111111111", "b", "c", "d", "e", "f"));
+        form.setTags(java.util.List.of("111111111111111111111111", "b", "c", "d", "e", "file"));
 
         service.update(1L, form, 1L);
 
@@ -239,9 +239,9 @@ class FileServiceTest {
     @DisplayName("录音的文字稿预览返回会议转写全文")
     void audioTextReturnsMeetingTranscript() {
         when(fileMapper.selectById(1L)).thenReturn(file(1L, 2L, "AUDIO", "SUCCESS"));
-        Meeting m = meeting(2L, 1L);
-        m.setTranscript("这是会议转写全文");
-        when(meetingService.getMeeting(2L)).thenReturn(m);
+        Meeting meeting = meeting(2L, 1L);
+        meeting.setTranscript("这是会议转写全文");
+        when(meetingService.getMeeting(2L)).thenReturn(meeting);
 
         Map<String, Object> data = service.text(1L);
 
@@ -354,30 +354,30 @@ class FileServiceTest {
     }
 
     private MeetingFile file(Long id, Long meetingId, String category, String status) {
-        MeetingFile f = new MeetingFile();
-        f.setId(id);
-        f.setMeetingId(meetingId);
-        f.setCategory(category);
-        f.setParseStatus(status);
-        f.setStoredName("TEXT".equals(category) ? "a.txt" : "a.mp3");
-        f.setFilePath("uploads/a.mp3");
-        f.setOriginalName("a.mp3");
-        f.setFileSize(100L);
-        f.setUploadedBy(1L);
-        return f;
+        MeetingFile file = new MeetingFile();
+        file.setId(id);
+        file.setMeetingId(meetingId);
+        file.setCategory(category);
+        file.setParseStatus(status);
+        file.setStoredName("TEXT".equals(category) ? "a.txt" : "a.mp3");
+        file.setFilePath("uploads/a.mp3");
+        file.setOriginalName("a.mp3");
+        file.setFileSize(100L);
+        file.setUploadedBy(1L);
+        return file;
     }
 
     private Meeting meeting(Long id, Long organizerId) {
-        Meeting m = new Meeting();
-        m.setId(id);
-        m.setOrganizerId(organizerId);
-        return m;
+        Meeting meeting = new Meeting();
+        meeting.setId(id);
+        meeting.setOrganizerId(organizerId);
+        return meeting;
     }
 
     private SysUser user(Long id, String role) {
-        SysUser u = new SysUser();
-        u.setId(id);
-        u.setRole(role);
-        return u;
+        SysUser user = new SysUser();
+        user.setId(id);
+        user.setRole(role);
+        return user;
     }
 }

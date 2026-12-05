@@ -17,7 +17,7 @@ public class SearchController {
     private final SearchService searchService;
 
     @GetMapping
-    public Result<Map<String, Object>> search(@RequestParam String keyword,
+    public Result<Map<String, Object>> search(@RequestParam(required = false, defaultValue = "") String keyword,
                                                @RequestParam(defaultValue = "5") int limit) {
         return Result.ok(searchService.search(keyword, limit));
     }

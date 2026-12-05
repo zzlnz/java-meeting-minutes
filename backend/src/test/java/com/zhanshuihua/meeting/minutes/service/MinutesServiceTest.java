@@ -45,8 +45,8 @@ class MinutesServiceTest {
     @Test
     @DisplayName("已发布纪要不能再修改")
     void publishedMinutesCannotUpdate() {
-        MeetingMinutes m = minutes("PUBLISHED", "原摘要");
-        when(minutesMapper.selectById(1L)).thenReturn(m);
+        MeetingMinutes minutes = minutes("PUBLISHED", "原摘要");
+        when(minutesMapper.selectById(1L)).thenReturn(minutes);
         when(meetingService.getMeeting(1L)).thenReturn(meeting(1L, 10L));
         when(userMapper.selectById(10L)).thenReturn(user(10L, "EMPLOYEE"));
 
@@ -59,8 +59,8 @@ class MinutesServiceTest {
     @Test
     @DisplayName("摘要超过 2000 字被拒绝")
     void summaryOverLimitRejected() {
-        MeetingMinutes m = minutes("DRAFT", "原摘要");
-        when(minutesMapper.selectById(1L)).thenReturn(m);
+        MeetingMinutes minutes = minutes("DRAFT", "原摘要");
+        when(minutesMapper.selectById(1L)).thenReturn(minutes);
         when(meetingService.getMeeting(1L)).thenReturn(meeting(1L, 10L));
         when(userMapper.selectById(10L)).thenReturn(user(10L, "EMPLOYEE"));
 
@@ -73,8 +73,8 @@ class MinutesServiceTest {
     @Test
     @DisplayName("空摘要不能发布")
     void emptySummaryCannotPublish() {
-        MeetingMinutes m = minutes("DRAFT", "  ");
-        when(minutesMapper.selectById(1L)).thenReturn(m);
+        MeetingMinutes minutes = minutes("DRAFT", "  ");
+        when(minutesMapper.selectById(1L)).thenReturn(minutes);
         when(meetingService.getMeeting(1L)).thenReturn(meeting(1L, 10L));
         when(userMapper.selectById(10L)).thenReturn(user(10L, "EMPLOYEE"));
 
@@ -87,8 +87,8 @@ class MinutesServiceTest {
     @Test
     @DisplayName("已发布纪要不能重复发布")
     void publishedMinutesCannotPublishAgain() {
-        MeetingMinutes m = minutes("PUBLISHED", "摘要");
-        when(minutesMapper.selectById(1L)).thenReturn(m);
+        MeetingMinutes minutes = minutes("PUBLISHED", "摘要");
+        when(minutesMapper.selectById(1L)).thenReturn(minutes);
         when(meetingService.getMeeting(1L)).thenReturn(meeting(1L, 10L));
         when(userMapper.selectById(10L)).thenReturn(user(10L, "EMPLOYEE"));
 
@@ -101,8 +101,8 @@ class MinutesServiceTest {
     @Test
     @DisplayName("非创建人不能发布纪要")
     void nonCreatorCannotPublish() {
-        MeetingMinutes m = minutes("DRAFT", "摘要");
-        when(minutesMapper.selectById(1L)).thenReturn(m);
+        MeetingMinutes minutes = minutes("DRAFT", "摘要");
+        when(minutesMapper.selectById(1L)).thenReturn(minutes);
         when(meetingService.getMeeting(1L)).thenReturn(meeting(1L, 10L));
         when(userMapper.selectById(99L)).thenReturn(user(99L, "EMPLOYEE"));
 
@@ -115,31 +115,31 @@ class MinutesServiceTest {
     @Test
     @DisplayName("组织者可以发布纪要")
     void organizerCanPublish() {
-        MeetingMinutes m = minutes("DRAFT", "有效摘要");
-        when(minutesMapper.selectById(1L)).thenReturn(m);
+        MeetingMinutes minutes = minutes("DRAFT", "有效摘要");
+        when(minutesMapper.selectById(1L)).thenReturn(minutes);
         when(meetingService.getMeeting(1L)).thenReturn(meeting(1L, 10L));
         when(meetingService.participantUsers(1L)).thenReturn(List.of());
         when(userMapper.selectById(10L)).thenReturn(user(10L, "EMPLOYEE"));
 
         service.publish(1L, 10L);
 
-        assertEquals("PUBLISHED", m.getConfirmStatus());
-        verify(minutesMapper).updateById(m);
+        assertEquals("PUBLISHED", minutes.getConfirmStatus());
+        verify(minutesMapper).updateById(minutes);
         verify(meetingService).markPublished(1L);
     }
 
     @Test
     @DisplayName("摘要恰好 2000 字可以通过")
     void summaryAtLimitAccepted() {
-        MeetingMinutes m = minutes("DRAFT", "原摘要");
-        when(minutesMapper.selectById(1L)).thenReturn(m);
+        MeetingMinutes minutes = minutes("DRAFT", "原摘要");
+        when(minutesMapper.selectById(1L)).thenReturn(minutes);
         when(meetingService.getMeeting(1L)).thenReturn(meeting(1L, 10L));
         when(userMapper.selectById(10L)).thenReturn(user(10L, "EMPLOYEE"));
 
         service.update(1L, form("字".repeat(2000)), 10L);
 
-        assertEquals(2000, m.getSummary().length());
-        verify(minutesMapper).updateById(m);
+        assertEquals(2000, minutes.getSummary().length());
+        verify(minutesMapper).updateById(minutes);
     }
 
     private MinutesForm form(String summary) {
@@ -149,27 +149,27 @@ class MinutesServiceTest {
     }
 
     private MeetingMinutes minutes(String status, String summary) {
-        MeetingMinutes m = new MeetingMinutes();
-        m.setId(1L);
-        m.setMeetingId(1L);
-        m.setCreatedBy(10L);
-        m.setConfirmStatus(status);
-        m.setSummary(summary);
-        return m;
+        MeetingMinutes minutes = new MeetingMinutes();
+        minutes.setId(1L);
+        minutes.setMeetingId(1L);
+        minutes.setCreatedBy(10L);
+        minutes.setConfirmStatus(status);
+        minutes.setSummary(summary);
+        return minutes;
     }
 
     private Meeting meeting(Long id, Long organizerId) {
-        Meeting m = new Meeting();
-        m.setId(id);
-        m.setOrganizerId(organizerId);
-        m.setStatus("FINISHED");
-        return m;
+        Meeting meeting = new Meeting();
+        meeting.setId(id);
+        meeting.setOrganizerId(organizerId);
+        meeting.setStatus("FINISHED");
+        return meeting;
     }
 
     private SysUser user(Long id, String role) {
-        SysUser u = new SysUser();
-        u.setId(id);
-        u.setRole(role);
-        return u;
+        SysUser user = new SysUser();
+        user.setId(id);
+        user.setRole(role);
+        return user;
     }
 }

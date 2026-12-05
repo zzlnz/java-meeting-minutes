@@ -21,8 +21,9 @@ public class AiTaskController {
     private final AiTaskService aiTaskService;
 
     @PostMapping
-    public Result<AiTaskVO> create(@RequestParam Long meetingId) {
-        return Result.ok(aiTaskService.create(meetingId));
+    public Result<AiTaskVO> create(@RequestParam Long meetingId,
+                                   @RequestParam Long operatorId) {
+        return Result.ok(aiTaskService.create(meetingId, operatorId));
     }
 
     @GetMapping("/latest")
@@ -42,7 +43,8 @@ public class AiTaskController {
     }
 
     @PostMapping("/{taskNo}/retry")
-    public Result<AiTaskVO> retry(@PathVariable String taskNo) {
-        return Result.ok(aiTaskService.retry(taskNo));
+    public Result<AiTaskVO> retry(@PathVariable String taskNo,
+                                  @RequestParam Long operatorId) {
+        return Result.ok(aiTaskService.retry(taskNo, operatorId));
     }
 }

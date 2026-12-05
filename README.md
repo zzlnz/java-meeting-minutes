@@ -30,19 +30,27 @@ AI 只做三件事，且全部只产出草稿：
 | 语音转写 | mlx-whisper + `whisper-large-v3-turbo`（Apple Silicon） |
 | 大模型 | Ollama + `qwen3.5:9b`，`format=json`、`temperature=0.1` |
 | 异步 | Spring `@Async` 线程池 + `ai_task` 状态机 + 前端轮询 |
-| 定时 | Spring `@Scheduled` 每天 09:00 扫描逾期待办 |
+| 定时 | Spring `@Scheduled` 每天 09:00 扫描逾期待办；每 5 分钟回收超时 AI 任务 |
+| 会话 | BCrypt + HttpSession + HttpOnly Cookie（演示级，未接完整 Spring Security） |
+| 检索 | `JdbcTemplate` + SQL `LIKE`（会议/纪要/待办/文件） |
+| AOP | `ServiceTimingAspect` 统计 Service 耗时，≥200ms 记 WARN |
+| 测试 | JUnit 5 + Mockito + `@SpringBootTest`；14 个测试类、118 个用例 |
 
 ## 3. 功能清单
 
 | 模块 | 能力 |
 |---|---|
-| 组织架构 | 部门树（三层）、员工 CRUD、按部门筛选 |
-| 会议 | 会议 CRUD、状态流转、参会人、录音/文字稿上传 |
+| 组织架构 | 部门树（三层）、员工 CRUD、按部门筛选、停用/角色 |
+| 会议 | 会议 CRUD、六状态流转、参会人、5 种模板、录音/文字稿上传 |
+| 会议文件 | 多文件上传、分类标签、Range 在线播放、文字稿预览、逐文件解析、批量生成 |
+| 网页录音 | 浏览器录音、暂停/停止、上传为音频文件、结束后一键整理 |
 | 纪要 | 结构化手动编辑、AI 草稿、版本号、草稿/直接发布、历史版本 |
-| 待办 | CRUD、草稿/派发分离、单条/批量确认、改派、逾期扫描 |
+| 待办 | CRUD、草稿/派发分离、单条/批量确认、改派、逾期扫描、便签拖拽派发、行内编辑/排序 |
 | 站内信 | 派发/改派/逾期/纪要发布通知、未读数、已读 |
-| AI 任务 | 六状态进度、失败重试、中间产物、调用日志 |
+| 检索/统计 | 全局检索（会议/纪要/待办/文件）；会议状态统计接口 |
+| AI 任务 | 九状态任务机（含 `PARTIAL_SUCCESS`）、失败重试、中间产物、调用日志、多文件批量归并 |
 | 审计 | 操作日志（派发、发布、状态变更） |
+| Web 组件 | Session/Cookie、原生 Servlet/Filter/Interceptor/Listener、AOP、枚举 Converter、全局数据绑定、redirect/forward |
 
 ## 3.1 待办派发工作流（本版重点）
 
@@ -79,7 +87,7 @@ DONE
 前端入口：
 
 - **会议详情**：`待办确认` 卡片区（AI 建议负责人/截止/置信度/原文依据）+ `已派发待办` 只读表。
-- **待办中心**：`待确认 / 待我接收 / 我负责 / 全部` 四页签；每行最多一个主按钮 + “更多”。
+- **待办中心**：`待我处理 / 我发起的 / 全部（ADMIN/MANAGER）` 三页签；每行最多一个主按钮 + “更多”。
 - **派发弹窗**：自动预填 AI 已算好的负责人和截止时间，提供“今天/明天/本周五/下周一 18:00”快捷日期。
 - **批量确认**：勾选多条，按 AI 建议统一派发；无负责人的条目置灰，需单条指派。
 - **新建待办**：支持“存草稿”或“创建后立即派发”。
@@ -119,7 +127,7 @@ DONE
 - 预检通过后创建批次任务，服务端逐文件转写/读取、抽取，再跨文件归并成一份统一纪要草稿。
 - 右下角任务 Dock 显示总进度、当前文件、成功/失败数；会议文件卡片逐文件显示排队中 / 转写中 / 抽取中 / 已解析 / 失败。
 - 统一草稿带来源文件标签、冲突待确认区和缺失文件提示；人工编辑后仍保留来源，确认后再发布。
-- 上限：单批 ≤10 个文件、总大小 ≤1GB、音频总时长 ≤3 小时；当前支持音频 + txt 文字稿。
+- 上限：单批 ≤10 个文件、总大小 ≤1GB、音频总时长 ≤3 小时；当前支持音频 + txt/md 文字稿。
 - 部分文件失败时仍会用成功文件生成草稿，任务状态为 `PARTIAL_SUCCESS`，草稿顶部会标出未纳入的文件。
 
 ## 4. 目录结构
@@ -130,19 +138,27 @@ javaee期末大作业/
 │   ├── asr/transcribe.py     mlx-whisper 转写脚本（Java 通过 ProcessBuilder 调用）
 │   ├── src/main/java/com/zhanshuihua/meeting/
 │   │   ├── org/              部门与员工
-│   │   ├── meeting/          会议、参会人、上传
-│   │   ├── minutes/          纪要
+│   │   ├── meeting/          会议、参会人、模板、状态机
+│   │   ├── file/             会议文件、预览、批量解析
+│   │   ├── minutes/          纪要、版本、摘要 AI
 │   │   ├── todo/             待办 + 定时任务
 │   │   ├── notify/           站内信
 │   │   ├── ai/               AI 任务、流水线、LLM/ASR 适配器
-│   │   └── auth/             轻量登录
-│   └── src/main/resources/static/   前端页面（index/app/demo）
-├── db/                       数据库脚本（schema / seed / demo / migration）
-├── docs/                     架构、评测、答辩稿、ai-context
-├── assets/                   演示素材（会议录音.mp3、大作业选题.pdf）
-├── artifacts/                生成的 PPT 工程（本地保留，不纳入 Git）
+│   │   ├── search/           全局检索
+│   │   ├── statistics/       会议统计（Web 组件演示）
+│   │   ├── common/           统一返回/异常/审计/分页/异步
+│   │   ├── common/web/       Filter/Interceptor/Servlet/Listener/页面跳转
+│   │   ├── common/aop/       Service 耗时监控
+│   │   └── auth/             登录 + Session/Cookie
+│   ├── src/test/java/        14 个测试类、118 个用例
+│   └── src/main/resources/static/   前端页面（index/app/demo + app.js/app.css/todo-sort.js）
+├── db/                       数据库脚本（schema / seed / demo / reset / migration）
+├── docs/                     架构、评测、答辩稿、ai-context、testing
+├── assets/                   课程材料（大作业选题.pdf）；演示音频与笔记在项目根目录
 ├── 答辩材料/                 答辩 Word、架构图、流水线图、PPT 生成指令
-├── 会议智记-答辩PPT-B/       最终答辩 PPT（按要求原样保留）
+├── 会议智记-答辩演示HTML源文件/  17 页答辩 HTML 与导出的 PDF
+├── 会议音频1.mp3 / 2 / 3     5 场演示会议中的 3 场 AI 会议源音频
+├── 会议笔记1.md / 会议笔记2.md  5 场演示会议中的 2 场手工会议源笔记
 ├── logs/                     运行日志（自动生成，不纳入 Git）
 ├── .run/                     运行期 PID（自动生成，不纳入 Git）
 ├── start.sh / start.command  macOS / Linux 一键启动（可双击 .command）
@@ -256,12 +272,12 @@ java -jar target/meeting-ai-0.0.1-SNAPSHOT.jar
 
 | 账号 | 姓名 | 角色 | 部门 |
 |---|---|---|---|
-| chen | 陈志强 | ADMIN | 研发中心 |
-| zhangsan | 张三 | MANAGER | 前端组 |
+| chen | 陈志强 | ADMIN | 总经办 |
+| zhangsan | 张三 | MANAGER | 运营中心 |
 | lisi | 李四 | MANAGER | 后端组 |
-| wangwu | 王五 | EMPLOYEE | 质量部 |
-| zhaomin | 赵敏 | MANAGER | 产品部 |
-| liuyang | 刘洋 | EMPLOYEE | 后端组 |
+| wangwu | 王五 | EMPLOYEE | 运营中心 |
+| zhaomin | 赵敏 | MANAGER | 市场中心 |
+| liuyang | 刘洋 | EMPLOYEE | 测试组 |
 
 文档不记录演示密码；登录页/本地演示配置中的固定值仅用于课程演示，不能用于真实环境。
 
@@ -270,21 +286,21 @@ java -jar target/meeting-ai-0.0.1-SNAPSHOT.jar
 ### 第一幕：纯业务（不碰 AI）
 
 1. 登录 `chen`
-2. 新建会议“登录模块进度会”，选参会人张三/李四/王五
+2. 新建会议“办公流程优化周例会”，选参会人张三/李四/王五
 3. 点“开始会议 → 结束会议”，结束时间会自动记录为点击「结束会议」的实际时间，不需要手填
 4. 点“手动写纪要”，填摘要、议题、决策
 5. 到「待办中心」点「+ 新建待办」，选负责人张三、填截止时间，勾选「创建后立即派发」
 6. 打开消息中心，看到派发通知
-7. 切到张三（`/demo.html?account=zhangsan`）：待我接收 → 接单 → 开始 → 完成
+7. 切到张三（`/demo.html?account=zhangsan`）：待我处理 → 接单 → 开始 → 完成
 8. 经理只能改派/取消自己创建或自己派发的任务，不能替员工接单/完成
 
 ### 第二幕：AI 增强
 
-1. 新建会议，上传 `assets/会议录音.mp3`
-2. 点“AI 生成纪要”，观察六状态进度条
-3. 几十秒后得到纪要草稿 + 4 条待办草稿（`DRAFT`，带建议负责人、截止、置信度、原文依据）
+1. 新建会议，上传项目根目录的 `会议音频1.mp3`（客户管理系统 2.0 迭代项目启动会，6 分 04 秒）
+2. 点“AI 生成纪要”，观察任务进度（转写 → 切块 → 抽取 → 归并 → 归一化）
+3. 约 1～2 分钟后得到纪要草稿 + 11 条待办草稿（`DRAFT`，带建议负责人、截止、置信度、原文依据）
 4. 在会议详情「待办确认」区点「确认派发」：弹窗已预填 AI 负责人和截止，可直接改；也可点「全部按建议确认」批量派发
-5. 派发后进入「待我接收」，负责人收到站内信；切到张三/李四，只有本人能接单/开始/完成
+5. 派发后进入负责人的「待我处理」，负责人收到站内信；切到张三/李四，只有本人能接单/开始/完成
 6. 发布纪要，参会人收到通知
 
 ### 第三幕：降级
@@ -311,34 +327,53 @@ java -jar target/meeting-ai-0.0.1-SNAPSHOT.jar
 
 ## 8. 当前演示数据
 
-数据库里已经留好一套答辩数据：
+演示库严格使用项目根目录的 5 个真实文件，一个文件对应一场会议：3 段会议音频（AI 转写）和 2 份 Markdown 会议笔记（手工纪要）。
 
-| 会议 | 状态 | 演示点 |
-|---|---|---|
-| 登录模块评审会 | PUBLISHED | 已发布纪要；4 条待办覆盖 已接单 / 已完成 / 待接收 / 已逾期 |
-| 前端联调周会 | MINUTES_PENDING | AI 纪要草稿 + 3 条 AI 待办草稿（含 1 条待指派） |
-| 产品需求评审 | ONGOING | 进行中、无纪要，演示「结束会议」 |
-| 季度复盘会 | DRAFT | 草稿，演示「开始会议」 |
-| 信息安全培训 | CANCELLED | 已取消，演示删除会议 |
+| 会议 | 源文件 | 状态 | 演示点 |
+|---|---|---|---|
+| 客户管理系统 2.0 迭代项目启动会 | 会议音频1.mp3（6 分 04 秒） | PUBLISHED | AI 纪要 + 11 条待办；接口文档、数据迁移、测试上线节点完整 |
+| Q4 品牌推广专项落地会 | 会议音频2.mp3（6 分 10 秒） | PUBLISHED | AI 纪要 + 8 条待办；物料、埋点、渠道、测试四条线 |
+| 年度客户答谢会筹备分工会 | 会议音频3.mp3（6 分 05 秒） | PUBLISHED | AI 纪要 + 9 条待办；接近完成，含 DONE / DOING 状态 |
+| 用户社群精细化运营专项推进会 | 会议笔记1.md | PUBLISHED | 手工纪要 + 10 条待办；覆盖 DONE / DOING / PENDING |
+| 办公流程优化与物料统筹工作会议 | 会议笔记2.md | MINUTES_PENDING | 手工纪要草稿 + 10 条待确认待办；演示「确认派发」 |
 
-登录 `chen` 会在工作台看到「我发起的待确认」和会议下一步；`zhangsan` 在「待我处理」看到已接单与 AI 草稿；`wangwu` 看到待接收；`liuyang` 看到 1 条逾期。
+演示库共 9 个部门、6 个账号、5 场会议、5 个源文件、5 份纪要、48 条待办、63 条站内信、3 个 AI 任务。登录 `chen` 可在工作台看到今日会议与会议目录；登录 `zhangsan` 可在「待办便签」看到 10 张草稿并演示拖拽派发。
 
-答辩前需要重来时：
+答辩前需要重来时（脚本会清空 13 张表并重建部门、账号和上述 5 场会议）：
 
 ```bash
-# 完整重建：清空业务表（保留部门与员工）+ 写入 5 场演示会议
-mysql -umeeting -p meeting_ai < db/demo_dataset.sql
+# 先把 5 个源文件复制为固定存储名
+cp 会议笔记1.md backend/uploads/demo_note1.md
+cp 会议笔记2.md backend/uploads/demo_note2.md
+cp 会议音频1.mp3 backend/uploads/demo_audio1.mp3
+cp 会议音频2.mp3 backend/uploads/demo_audio2.mp3
+cp 会议音频3.mp3 backend/uploads/demo_audio3.mp3
 
-# 只清空业务数据，不重建
-mysql -umeeting -p meeting_ai < db/reset_demo.sql
+# 完整重建演示库
+mysql -umeeting -p meeting_ai < db/demo_dataset.sql
 ```
 
 ## 9. 已知限制
 
 - 未做说话人分离（多人会议无法区分谁在说）
 - 未做向量库 / RAG，长会议靠“切块 + 归并”
-- 登录为演示级（BCrypt 校验 + 前端保存用户信息），未接完整 Spring Security 会话
+- 登录为演示级（BCrypt + HttpSession/Cookie + 参数身份；前端仍用 localStorage），未接完整 Spring Security
+- 全局检索 `/api/search` 没有按用户/部门过滤；统计接口没有前端页面
 - SSE 流式输出未实现，当前用异步任务 + 轮询
 - 结果缓存字段 `transcript_hash` 已预留，本期未启用
 - ASR 术语纠错目前是内置词表，未做通用拼音对齐
 - 经理只能改派/取消自己创建或派发的任务，尚未按部门做数据范围隔离；生产环境应补“本人/本部门/下级部门”过滤
+- 集成测试依赖本地 MySQL（`FullChainIntegrationTest`），换机/CI 需先准备数据库
+
+## 10. 质量与文档
+
+- 测试：14 个测试类、118 个用例（105 单元 + 13 集成）；2026-12-02 `mvn test` 118/118。接口黑盒 114、Web 组件 14、UI 21/22（Firefox 1 项环境阻塞）、性能 5/5。
+- 测试入口：`docs/testing/测试报告.md`、`docs/testing/测试用例.md`、`docs/testing/evidence/`。
+- 数字基准：`docs/ai-context/FACTS.md`；文档同步映射：`docs/ai-context/DOC_SYNC.md`。
+- 改完代码/文档后执行：
+
+```bash
+bash docs/ai-context/check-doc-drift.sh
+```
+
+必须 PASS；它会把“代码已改、文档仍写旧数字/旧结论”的漂移直接报出来。
