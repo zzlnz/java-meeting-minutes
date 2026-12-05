@@ -1511,7 +1511,7 @@
         <td>${todoInlineField(t, 'priority', priorityText(t.priority))}</td>
         <td>${t.source === 'AI' ? `<span class="pill purple">助理</span> <span class="confidence">${t.confidence !== null && t.confidence !== undefined ? t.confidence : ''}</span>` : '<span class="pill gray">手动</span>'}</td>
         <td>${todoStatusPill(t)}</td>
-        <td><span class="muted">去待办中心处理</span></td>
+        <td>${todoActions(t)}</td>
       </tr>`).join('');
 
     if (!draftHtml && !dispatched.length) {
@@ -1841,7 +1841,9 @@
     } else if (t.status === 'FAILED') {
       toast('「' + taskTitle(t) + '」整理失败：' + String(t.errorMsg || '未知错误').slice(0, 80), 'err');
     }
-    if (isCurrentMeeting(t.meetingId)) refreshCurrentMeeting(t.meetingId);
+    if (isCurrentMeeting(t.meetingId)) {
+      refreshCurrentMeeting(t.meetingId, t.status === 'FAILED' ? { type: 'files' } : { type: 'minutes' });
+    }
     scheduleTaskDismiss(t);
   }
 
@@ -1861,14 +1863,29 @@
     renderTaskDock();
   }
 
+  async function retryTask(taskNo) {
+    const old = state.tasks.get(taskNo);
+    if (!old) return;
+    const title = old.meetingTitle || '';
+    try {
+      const task = await api('/api/ai/task/' + encodeURIComponent(taskNo)
+        + '/retry?operatorId=' + user.id, { method: 'POST' });
+      dismissTask(taskNo);
+      trackTask(task, title);
+      toast('已重新开始整理');
+    } catch (e) {
+      toast(friendlyError(e), 'err');
+    }
+  }
+
   function isCurrentMeeting(meetingId) {
     return state.view === 'detail' && state.meeting
       && Number(state.meeting.id) === Number(meetingId);
   }
 
-  async function refreshCurrentMeeting(meetingId) {
+  async function refreshCurrentMeeting(meetingId, focus) {
     if (!isCurrentMeeting(meetingId)) return;
-    await openMeeting(meetingId);
+    await openMeeting(meetingId, focus);
   }
 
   function syncDetailProgress(t) {
@@ -1942,7 +1959,10 @@
       </div>
       <div class="task-meta"></div>
       <div class="task-bar"><i></i></div>
-      <div class="task-error" hidden></div>`;
+      <div class="task-error" hidden></div>
+      <div class="task-actions" hidden>
+        <button type="button" class="btn sm" data-act="task-retry">重试</button>
+      </div>`;
     card.querySelector('.task-close').dataset.task = task.taskNo;
     return card;
   }
@@ -1998,6 +2018,12 @@
       errorNode.hidden = true;
       errorNode.textContent = '';
     }
+
+    const retryWrap = card.querySelector('.task-actions');
+    const retryBtn = card.querySelector('[data-act="task-retry"]');
+    const canRetry = task.status === 'FAILED' && task.meetingId != null;
+    if (retryWrap) retryWrap.hidden = !canRetry;
+    if (retryBtn) retryBtn.dataset.task = task.taskNo;
   }
 
   function renderTaskDock() {
@@ -2042,6 +2068,12 @@
     const dock = $('#taskDock');
     if (!dock) return;
     dock.addEventListener('click', (e) => {
+      const retryBtn = e.target.closest('[data-act="task-retry"]');
+      if (retryBtn) {
+        e.stopPropagation();
+        retryTask(retryBtn.dataset.task);
+        return;
+      }
       const closeBtn = e.target.closest('[data-act="task-dismiss"]');
       if (closeBtn) {
         e.stopPropagation();
@@ -2051,7 +2083,11 @@
       const card = e.target.closest('[data-act="task-open"]');
       if (!card) return;
       const t = state.tasks.get(card.dataset.task);
-      if (t && t.meetingId != null) openMeeting(t.meetingId);
+      if (!t || t.meetingId == null) return;
+      const focus = (t.status === 'SUCCESS' || t.status === 'PARTIAL_SUCCESS')
+        ? { type: 'minutes' }
+        : (t.status === 'FAILED' ? { type: 'files' } : null);
+      openMeeting(t.meetingId, focus);
     });
   }
 
@@ -2645,29 +2681,67 @@
     }
     const selectable = drafts.filter((t) => t.assigneeId);
     modal('确认派发助理待办', `
+      <div class="field">
+        <label>未指派统一给</label>
+        <select id="batchDefaultAssignee">${userOptions('')}</select>
+        <div class="hint-line">选择后，未指派条目会一起参与本次派发；也可以逐条勾选或取消。</div>
+      </div>
       <div class="batch-list">
         ${drafts.map((t) => `
-          <label class="batch-row${t.assigneeId ? '' : ' disabled'}">
+          <label class="batch-row${t.assigneeId ? '' : ' disabled'}" data-assignee="${t.assigneeId || ''}">
             <input type="checkbox" data-batch-id="${t.id}" ${t.assigneeId ? 'checked' : 'disabled'}>
             <span class="batch-main">${esc(t.content)}</span>
             <span class="batch-meta">${t.assigneeName ? esc(t.assigneeName) : '待指派'} · ${fmt(t.dueTime)}</span>
           </label>`).join('')}
       </div>
-      <div class="hint-line">默认按助理建议的负责人和截止时间派发；没有负责人的条目需要先单独指派。确认后统一发站内信。</div>
+      <div class="hint-line">默认按助理建议的负责人和截止时间派发；统一负责人只作用于未指派条目。确认后统一发站内信。</div>
     `, async () => {
+      const defaultSelect = $('#batchDefaultAssignee');
+      const fallback = defaultSelect ? Number(defaultSelect.value || 0) : 0;
       const forms = [];
       $$('#modalRoot [data-batch-id]').forEach((cb) => {
         if (!cb.checked) return;
         const t = drafts.find((x) => String(x.id) === cb.dataset.batchId);
-        if (!t || !t.assigneeId) return;
-        forms.push({ id: t.id, assigneeId: t.assigneeId, dueTime: t.dueTime || null });
+        if (!t) return;
+        const assigneeId = t.assigneeId || fallback;
+        if (!assigneeId) return;
+        forms.push({ id: t.id, assigneeId, dueTime: t.dueTime || null });
       });
-      if (!forms.length && !selectable.length) throw new Error('没有可派发的条目，请先给草稿指定负责人');
-      if (!forms.length) throw new Error('至少选择一条待办');
+      if (!forms.length) throw new Error('至少选择一条待办并指定负责人');
       const r = await api('/api/todo/dispatch-batch?operatorId=' + user.id, { method: 'POST', body: forms });
       toast('已确认派发 ' + r.count + ' 条，负责人已收到站内信');
       await refreshTodoView();
     }, '确认派发 ' + selectable.length + ' 条');
+
+    const defaultSelect = $('#batchDefaultAssignee');
+    const syncDefault = () => {
+      if (!defaultSelect) return;
+      const fallback = Number(defaultSelect.value || 0);
+      $$('#modalRoot [data-batch-id]').forEach((cb) => {
+        const row = cb.closest('.batch-row');
+        if (!row || row.dataset.assignee) return;
+        cb.disabled = !fallback;
+        cb.checked = !!fallback;
+        row.classList.toggle('disabled', !fallback);
+      });
+    };
+    const syncCount = () => {
+      const count = $$('#modalRoot [data-batch-id]').filter((cb) => cb.checked).length;
+      const ok = $('#mOk');
+      if (ok) {
+        ok.textContent = '确认派发 ' + count + ' 条';
+        ok.disabled = count === 0;
+      }
+    };
+    if (defaultSelect) {
+      defaultSelect.onchange = () => {
+        syncDefault();
+        syncCount();
+      };
+      $$('#modalRoot [data-batch-id]').forEach((cb) => { cb.onchange = syncCount; });
+    }
+    syncDefault();
+    syncCount();
   }
 
   function openCreateTodoModal() {
@@ -3138,7 +3212,7 @@
 
     // 列表视图
     const rows = sortedRecords.map((t) => `
-      <tr class="${t._groupStart ? 'group-start' : ''}" data-todo-id="${t.id}">
+      <tr class="${t._groupStart ? 'group-start' : ''}" data-todo-id="${t.id}" data-meeting-id="${t.meetingId || ''}">
         <td>
           <div class="content">${esc(t.content)}</div>
           ${t.meetingId ? `<div class="sub">${meetingLinkHtml(t, 'inline-meeting')}</div>` : ''}
@@ -3231,6 +3305,8 @@
         }, 200);
       });
     }
+    // 从会议详情带过来的会议筛选要立刻生效，而不是等用户再点一次文件夹
+    applyTodoFilter();
   }
 
   /* ---------- 便签墙交互 ---------- */
@@ -3254,6 +3330,12 @@
       const tip = grid && grid.querySelector('.empty');
       if (tip) tip.remove();
     }
+    // 列表视图同样保留会议/关键词筛选，避免从会议详情跳过来只过滤了便签
+    $$('#view .ledger tbody tr').forEach((row) => {
+      const hitKey = !key || (row.textContent || '').toLowerCase().includes(key);
+      const hitMeeting = !state.todoMeeting || Number(row.dataset.meetingId) === Number(state.todoMeeting);
+      row.classList.toggle('hidden', !(hitKey && hitMeeting));
+    });
   }
 
   function selectTodoNote(note) {
@@ -3503,7 +3585,10 @@
     $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === 'notify'));
     const list = await api('/api/notify/list?userId=' + user.id + '&limit=50');
     const cards = (list || []).map((n) => `
-      <div class="notice ${n.readFlag === 0 ? 'unread' : ''}">
+      <div class="notice clickable ${n.readFlag === 0 ? 'unread' : ''}"
+        data-act="open-notify" data-id="${n.id}" data-read="${n.readFlag === 0 ? '1' : '0'}"
+        data-biz-type="${esc(n.bizType || '')}" data-biz-id="${n.bizId || ''}"
+        role="button" tabindex="0" title="点击查看关联记录">
         <div class="icon">${n.type === 'TODO_OVERDUE' ? '!' : n.type === 'MINUTES_PUBLISHED' ? 'M' : 'T'}</div>
         <div class="body">
           <h4>${esc(n.title)}</h4>
@@ -3522,6 +3607,16 @@
         <div class="notice-list">${cards || '<div class="empty">暂无消息</div>'}</div>
         ${docFoot(6)}
       </div>`;
+
+    // 通知卡是 role=button，补齐键盘 Enter/Space 打开，避免只能鼠标点击
+    $$('#view .notice[data-act="open-notify"]').forEach((el) => {
+      el.addEventListener('keydown', (e) => {
+        if (e.target !== el) return;
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        handleViewAction(el);
+      });
+    });
   }
 
   async function refreshUnread() {
@@ -3741,11 +3836,18 @@
         case 'batch-confirm':
           await openBatchConfirm(state.meetingTodos);
           break;
-        case 'go-todos':
-          state.todoTab = null;
-          state.todoMeeting = null;
+        case 'go-todos': {
+          const fromDetail = state.view === 'detail' && state.meeting;
+          if (fromDetail) {
+            state.todoTab = isManagerUser() ? 'all' : 'mine';
+            state.todoMeeting = state.meeting.id;
+          } else {
+            state.todoTab = null;
+            state.todoMeeting = null;
+          }
           await renderTodos();
           break;
+        }
         case 'create-todo':
           openCreateTodoModal();
           break;
@@ -3791,6 +3893,39 @@
           state.filterDept = Number(el.dataset.dept) || null;
           await renderOrg();
           break;
+        case 'open-notify': {
+          const notifyId = id;
+          const bizType = String(el.dataset.bizType || '').toUpperCase();
+          const bizId = Number(el.dataset.bizId || 0);
+          if (el.dataset.read === '1') {
+            await api('/api/notify/' + notifyId + '/read?userId=' + user.id, { method: 'POST' }).catch(() => {});
+            await refreshUnread();
+          }
+          if (bizType === 'MEETING' && bizId) {
+            await openMeeting(bizId);
+            break;
+          }
+          if (bizType === 'TODO' && bizId) {
+            const todo = await api('/api/todo/' + bizId);
+            if (todo && todo.meetingId) {
+              await openMeeting(todo.meetingId, { type: 'todo', id: bizId });
+            } else {
+              toast('该待办未关联会议');
+            }
+            break;
+          }
+          if (bizType === 'MINUTES' && bizId) {
+            const minutes = await api('/api/minutes/' + bizId);
+            if (minutes && minutes.meetingId) {
+              await openMeeting(minutes.meetingId, { type: 'minutes', id: bizId });
+            } else {
+              toast('该纪要未关联会议');
+            }
+            break;
+          }
+          toast('该消息没有可跳转的记录');
+          break;
+        }
         case 'mark-read':
           await api('/api/notify/' + id + '/read?userId=' + user.id, { method: 'POST' });
           await renderNotify();

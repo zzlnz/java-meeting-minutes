@@ -1088,6 +1088,8 @@ td .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
   transition: border-color .16s, background .16s;
 }
 .notice:hover { border-color: var(--line-strong); }
+.notice.clickable { cursor: pointer; }
+.notice.clickable:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .notice.unread { border-color: var(--line-strong); background: var(--surface-2); }
 .notice .icon {
   width: 34px;
@@ -1263,6 +1265,8 @@ td .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
 .task-card.bad .task-bar i { background: var(--red); }
 .task-card.warn .task-bar i { background: var(--amber); }
 .task-error { margin-top: 6px; color: var(--red); font-size: 12px; line-height: 1.5; }
+.task-actions { margin-top: 7px; display: flex; justify-content: flex-end; }
+.task-actions[hidden] { display: none; }
 @keyframes dockIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 /* ---------- 20. 批量生成 ---------- */
@@ -2226,6 +2230,7 @@ tr.hover:hover td { background: var(--surface-2); }
 .stick-note.dragging { opacity: .45; transform: rotate(0) scale(.98); }
 .stick-note.leaving { opacity: 0; transform: translateY(4px) scale(.98); }
 .stick-note.hidden { display: none; }
+.ledger tbody tr.hidden { display: none; }
 body.note-dragging { cursor: grabbing; user-select: none; }
 body.note-dragging .stick-note { cursor: grabbing; }
 .stick-note.drag-ghost {
