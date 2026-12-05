@@ -1,7 +1,7 @@
 # 事实快照（FACTS）
 
 > 本文件是**文档里的数字基准**，不是架构说明。架构看 [ARCHITECTURE.md](ARCHITECTURE.md)，进度看 [PROGRESS.md](PROGRESS.md)。
-> 最后核对：**2026-12-03 00:40（Asia/Shanghai）**
+> 最后核对：**2026-12-05（Asia/Shanghai）**
 > 核对命令：`bash docs/ai-context/check-doc-drift.sh`
 > 硬规则：任何会改变下面数字的代码改动，必须同步更新本文件；检查脚本不通过，不算完成任务。
 
@@ -32,6 +32,7 @@ demo_upload_files=5
 | `demo_upload_files` | 演示源文件副本数 | `backend/uploads/demo_*` 文件数 |
 
 > `method_mappings` 只统计方法级映射，不含类级 `@RequestMapping`、原生 Servlet 与页面跳转路由；答辩口径的“接口数”以 `docs/testing/测试报告.md` 的黑盒检查点为准。
+> `controllers=16` 的口径：13 个业务 RestController + 1 个页面 Controller（`PageController`）+ 2 个全局 Advice（`GlobalExceptionHandler`、`GlobalBindingConfig`）；不是 16 个业务控制器。
 
 ## 3. 测试口径
 
@@ -51,6 +52,7 @@ demo_upload_files=5
 | 部门 | 9 |
 | 账号 | 6 |
 | 会议 | 5（4 PUBLISHED + 1 MINUTES_PENDING） |
+| 参会人 | 25 |
 | 会议文件 | 5（3 音频 + 2 笔记） |
 | 纪要 | 5（3 AI + 2 MANUAL） |
 | 待办 | 48（28 AI + 20 MANUAL） |
@@ -61,17 +63,19 @@ demo_upload_files=5
 
 演示源文件：根目录 `会议音频1/2/3.mp3`、`会议笔记1/2.md`；固定副本在 `backend/uploads/demo_audio1~3.mp3`、`demo_note1~2.md`（当前已就位）。
 
+> 行数以 `SELECT COUNT(*)` 为准；`information_schema.table_rows` 是 InnoDB 估算值（2026-12-05 曾估算为 31，真实 25），不能当事实。
+
 ## 5. 运行态（会变，不作为文档硬承诺）
 
-- 2026-12-03 00:34 检查：**8080 未监听**，服务未启动。
+- 2026-12-05 检查：**8080 未监听**，服务未启动。
 - 启动：`./start.sh`；状态：`./start.sh status`；健康：`curl -s http://localhost:8080/api/health`，期望 `code=0`、`db=13`。
 - 运行日志 `logs/app.log`，PID `.run/app.pid`（均在 `.gitignore`）。
 
 ## 6. 版本基线
 
-- 当前分支 `main`；HEAD `dd135e6`（2026-11-18）。
-- 工作区有大量未提交改动（含 `search/`、`statistics/`、`common/web/`、`common/aop/`、集成测试等）。
-- **文档以工作区代码为准**，不以 HEAD 为准；提交前先看 `git status` / `git diff --stat`。
+- 当前分支 `main`；HEAD `0bf0226`（2026-12-05，基线提交）。
+- 工作区 clean；基线标签 `baseline-2026-12-05`（171 个文件）。
+- **文档以工作区代码为准**；提交前先看 `git status` / `git diff --stat`。
 
 ## 7. 文档同步
 

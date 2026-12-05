@@ -1,6 +1,6 @@
 # 系统架构（ARCHITECTURE）
 
-> 快照日期：**2026-12-03**
+> 快照日期：**2026-12-05**
 > 事实来源：当前工作区源码、`db/schema.sql`、当前 `meeting_ai` 数据库。
 > 与旧文档冲突时，以本文件所列代码路径与实际表结构为准；数字口径见 [FACTS.md](FACTS.md)。
 
@@ -243,7 +243,7 @@ erDiagram
 ## 6. API 清单
 
 > 统一前缀 `/api`；除特别说明外，返回 `Result<T>`。
-> 当前 16 个 Controller、64 个方法级映射（不含类级 `@RequestMapping`、原生 Servlet、页面跳转）。
+> 当前 16 个 MVC 注解类（13 个业务 RestController + 1 个页面 Controller + 2 个全局 Advice）、64 个方法级映射（不含类级 `@RequestMapping`、原生 Servlet、页面跳转）。
 > 身份参数不是服务端认证，详见第 8 节。
 
 ### 6.1 认证与健康
@@ -513,15 +513,16 @@ stateDiagram-v2
 | 写请求闸门 | `LoginInterceptor` 校验身份存在且 `status != 0` | 只拦写请求；不校验角色；`/api/auth/login`、`/api/auth/session`、`/api/health` 放行 |
 | 会议编辑 | `MeetingService.update` 校验 ADMIN/组织者 | 较完整的服务端校验 |
 | 会议删除/状态 | `MeetingController.delete/changeStatus` 要求 `operatorId`；ADMIN/组织者 | 缺参数 400，越权 403 |
-| 纪要 | `MinutesService.checkManagePermission`：ADMIN/组织者/纪要创建人 | 手动创建时 `createdBy` 传 null，创建人只靠组织者/ADMIN |
-| 待办派发 | `checkConfirmPermission`：ADMIN 或 `creatorId` 本人 | 注释写“组织者/管理员”，实际是创建人；不能仅凭组织者身份确认别人的草稿 |
+| 纪要 | `MinutesService.checkManagePermission`：ADMIN/组织者/纪要创建人 | 手动创建时权限校验传 `createdBy=null`，但落库 `created_by=当前用户`；创建人可后续编辑/发布 |
+| 待办派发 | `checkConfirmPermission`：ADMIN 或 `creatorId` 本人 | 代码 403 文案仍写“会议组织者或管理员”，实际按创建人判断；组织者不是创建人时同样 403 |
+| AI 纪要草稿 | `MinutesService.saveAiDraft` 固定 `created_by=1L` | 管理员成为草稿创建人；非管理员组织者的所有者语义不准，编辑权限仍按组织者/ADMIN 放行 |
 | 待办改派/取消 | `checkManagePermission`：ADMIN/创建人/派发人；取消还允许负责人本人 | 普通 MANAGER 不是创建人/派发人则 403 |
 | 待办接单/开始/完成 | 仅 `assigneeId` 本人 | 不允许经理替员工执行 |
 | 待办更新/删除 | `TodoController.update/delete` 要求 `operatorId`；ADMIN/创建人/派发人 | 已补参数校验 |
 | 用户/部门 | `UserService`/`DeptService` 写操作 `checkAdmin` | 读接口无角色限制 |
 | 会议文件 | `FileService.checkPermission`：ADMIN/组织者/上传人 | 上传/改标签/删除/解析一致 |
 | AI 任务 | `AiTaskService.create/retry` 调 `MeetingService.assertCanManage` | 需 ADMIN/组织者 |
-| 全局搜索 | `/api/search` 无身份/范围过滤 | 任意登录用户可搜全库会议/纪要/待办/文件 |
+| 全局搜索 | `/api/search` 无身份/范围过滤 | 任意访问者（GET 不经过登录拦截）可搜全库会议/纪要/待办/文件 |
 | 会议统计 | `/api/statistics/**` 无身份校验 | 只读统计，风险较低 |
 
 结论：**这是课程演示级权限，不是生产级认证/授权。** 写文档、做答辩时必须明确说明，不能宣称“已实现完整权限系统”。

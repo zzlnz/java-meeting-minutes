@@ -1,6 +1,6 @@
 # 开发进度（PROGRESS）
 
-> 快照时间：**2026-12-03（Asia/Shanghai）**
+> 快照时间：**2026-12-05（Asia/Shanghai）**
 > 状态口径：**已实现且验证 / 已实现未复验 / 计划中 / 未实现** 四类严格区分。
 > 本文件是项目记忆，不是承诺；任何“通过”都必须有命令、接口响应、数据库行或页面点测作为依据。
 > 数字口径见 [FACTS.md](FACTS.md)；文档同步规则见 [DOC_SYNC.md](DOC_SYNC.md)。
@@ -19,8 +19,8 @@
 | 全局检索 | 已实现，已验证 | 会议/纪要/待办/文件四类；无数据范围过滤 |
 | 会议统计 | 已实现，接口验证 | 仅后端接口，无前端页面；课程 Web 组件演示 |
 | 自动化测试 | **已实现** | 14 个测试类、118 个用例；2026-12-02 `mvn test` 118/118 |
-| Git 版本管理 | 已建立 | `main` 分支；HEAD `dd135e6`；工作区有未提交改动 |
-| 当前服务 | **未运行** | 2026-12-03 00:34 检查 8080 未监听；用 `./start.sh` 启动 |
+| Git 版本管理 | 已建立 | `main` 分支；HEAD `0bf0226`（2026-12-05 基线）；工作区 clean；标签 `baseline-2026-12-05` |
+| 当前服务 | **未运行** | 2026-12-05 检查 8080 未监听；用 `./start.sh` 启动 |
 | 文档 | **本次已同步** | FACTS + DOC_SYNC + 六份上下文按代码重写；检查脚本 PASS |
 
 结论：**课程范围（功能 + 测试 + 文档 + 演示）已完成，处于答辩前冻结期；生产化增强（鉴权、数据范围、CI）未开始。** 不能表述为“生产可交付”。
@@ -183,13 +183,13 @@
 | R2 | 中 | AI 纪要草稿创建人硬编码 `1L` | `MinutesService.saveAiDraft` → `newMeetingMinutes(meetingId, 1L)` | 非管理员组织者的草稿所有者语义不准 |
 | R3 | 中 | AI 识别待办可能无负责人，但保存要求每行有负责人 | `summaryExtractSystem` 允许空；`collectTodoRows` 强制 | 用户需逐条指派才能保存 |
 | R4 | 中 | `TodoService.summary.total` 是全局总数 | `TodoService.summary`、`renderTodos` 的 `all` 分支 | 普通员工“全部”页签可能看到全局数据 |
-| R5 | 中 | 全局搜索无权限过滤 | `SearchService.search` | 任意登录用户可搜全库 |
+| R5 | 中 | 全局搜索无权限过滤 | `SearchService.search` | 任意访问者（GET 不经过登录拦截）可搜全库 |
 | R6 | 低 | `dispatch` 确认权限实际是创建人，不是组织者 | `checkConfirmPermission` | 注释与代码语义不一致 |
 | R7 | 低 | 统计接口无前端页面、无测试 | `StatisticsController` | 仅课程组件演示 |
 | R8 | 低 | `MeetingForm.endTime` 是历史兼容字段 | DTO 仍有；create 强制 null、update 忽略 | 外部调用易误解 |
 | R9 | 低 | 集成测试依赖本地 MySQL | `FullChainIntegrationTest` | CI/换机需先准备数据库 |
 | R10 | 低 | 前端单文件近 4000 行 | `app.js` | 大改易耦合 |
-| R11 | 环境 | 8080 当前未监听 | 2026-12-03 00:34 检查 | 演示前需 `./start.sh` |
+| R11 | 环境 | 8080 当前未监听 | 2026-12-05 检查 | 演示前需 `./start.sh` |
 
 ## 6. 当前数据库快照（标准演示态）
 
@@ -244,11 +244,13 @@
 | 项 | 值 |
 |---|---|
 | 最新 jar | `backend/target/meeting-ai-0.0.1-SNAPSHOT.jar`（构建产物，不提交） |
-| 8080 | **未监听（2026-12-03 00:34）**；启动后 `/api/health` 期望 `code=0`、`db=13` |
+| 8080 | **未监听（2026-12-05）**；启动后 `/api/health` 期望 `code=0`、`db=13` |
 | 数据库 | 期望 `meeting_ai` 13 张表；以实际 `SHOW TABLES` 为准 |
 | 演示文件 | `backend/uploads/demo_audio1~3.mp3`、`demo_note1~2.md` 已就位 |
 
 ## 7. 最近完成的工作（按时间倒序）
+
+**2026-12-05 基线固化与文档漂移修正**：提交 `0bf0226`（标签 `baseline-2026-12-05`，171 个文件）固化答辩前完整状态，工作区 clean；统一“待办确认派发=创建人/ADMIN”口径（README、AI 评测报告、架构文档）；修正手动纪要 `createdBy` 落库说明、AI 纪要 `1L` 已知限制、搜索“任意访问者（GET 无登录拦截）”口径与控制器计数口径；FACTS 补参会人 25 行，并注明 `information_schema.table_rows` 的 31 是 InnoDB 估算值、不能当事实。
 
 **2026-12-03 文档同步**：新增 `FACTS.md`、`DOC_SYNC.md`、`check-doc-drift.sh`；按当前工作区代码重写六份上下文；修正测试口径（118）、表数（13）、摘要（2000）、Session/Cookie、search/statistics/web/aop 等漂移；检查脚本通过。
 

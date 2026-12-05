@@ -77,7 +77,7 @@ fi
 
 echo
 echo "== 3. 过期表述扫描 =="
-STALE_RE='84 个用例|9 个测试类|11 张表|没有 `backend/src/test`|没有 backend/src/test|1719 行|摘要截 300 字|OrgController|OrgService|CANCELLED 允许负责人本人或 ADMIN / MANAGER'
+STALE_RE='84 个用例|9 个测试类|11 张表|没有 `backend/src/test`|没有 backend/src/test|1719 行|摘要截 300 字|OrgController|OrgService|CANCELLED 允许负责人本人或 ADMIN / MANAGER|dd135e6|任意登录用户|工作区有大量未提交|16 个 Controller'
 if hits=$(grep -rnE \
   --exclude='DOC_SYNC.md' \
   --exclude='check-doc-drift.sh' \

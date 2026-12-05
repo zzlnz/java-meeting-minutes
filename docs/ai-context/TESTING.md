@@ -1,6 +1,6 @@
 # 测试文档（TESTING）
 
-> 快照日期：**2026-12-03**
+> 快照日期：**2026-12-05**
 > 原则：**只记录实际执行过的结果；未执行、无法执行、仅代码推断的，分别标注，绝不写成“通过”。**
 > 数字口径见 [FACTS.md](FACTS.md)；完整的 142 条用例与历史证据见 `docs/testing/测试用例.md`、`docs/testing/测试报告.md`、`docs/testing/evidence/`。
 
@@ -53,7 +53,7 @@ curl -s http://localhost:8080/api/health
 
 期望：`{"code":0,"message":"ok","data":{"app":"meeting-ai","time":"...","db":13}}`。
 
-> 2026-12-03 00:34 检查：8080 未监听；启动用 `./start.sh`，状态用 `./start.sh status`。
+> 2026-12-05 检查：8080 未监听；启动用 `./start.sh`，状态用 `./start.sh status`。
 
 ### 2.4 数据库只读检查
 

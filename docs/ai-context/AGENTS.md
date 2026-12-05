@@ -1,8 +1,8 @@
 # Agent 开发规范（AGENTS）
 
 > **所有后续 Agent 开始工作前，先读本文件，再读 [FACTS.md](FACTS.md) / [PROJECT.md](PROJECT.md) / [ARCHITECTURE.md](ARCHITECTURE.md) / [PROGRESS.md](PROGRESS.md) / [DECISIONS.md](DECISIONS.md) / [TESTING.md](TESTING.md) / [DOC_SYNC.md](DOC_SYNC.md)。**
-> 当前快照：**2026-12-03**。代码是事实来源；文档是项目记忆；Git 是修改记录；测试是质量依据。
-> 当前规模：**115 个主源码 Java 文件、14 个测试类、118 个用例、13 张表、16 个 Controller、64 个方法级映射**；前端 `app.js` 约 3975 行，静态版本 `?v=20261117e`。
+> 当前快照：**2026-12-05**。代码是事实来源；文档是项目记忆；Git 是修改记录；测试是质量依据。
+> 当前规模：**115 个主源码 Java 文件、14 个测试类、118 个用例、13 张表、16 个 MVC 注解类（13 个业务 RestController + 1 页面 Controller + 2 全局 Advice）、64 个方法级映射**；前端 `app.js` 约 3975 行，静态版本 `?v=20261117e`。
 > 数字口径以 [FACTS.md](FACTS.md) 为准；改完必须跑 `bash docs/ai-context/check-doc-drift.sh`。
 
 ## 1. 项目基本盘
@@ -13,8 +13,8 @@
 - AI：`backend/src/main/java/com/zhanshuihua/meeting/ai/` + `backend/asr/transcribe.py`
 - 数据库：`meeting_ai`（13 张表，无物理外键）
 - 运行：`http://localhost:8080`；入口 `/index.html`（登录）、`/app.html`（工作台）、`/demo.html?account=`（演示切账号）
-- 当前分支 `main`，HEAD `dd135e6`（2026-11-18）；**工作区有大量未提交改动**（`search/`、`statistics/`、`common/web/`、`common/aop/`、集成测试等），文档以工作区代码为准。
-- 2026-12-03 00:34 检查：**8080 未监听**；启动用 `./start.sh`，状态用 `./start.sh status`，健康检查 `GET /api/health` 期望 `code=0`、`db=13`。
+- 当前分支 `main`，HEAD `0bf0226`（2026-12-05 基线提交，标签 `baseline-2026-12-05`）；工作区 clean，文档以工作区代码为准。
+- 2026-12-05 检查：**8080 未监听**；启动用 `./start.sh`，状态用 `./start.sh status`，健康检查 `GET /api/health` 期望 `code=0`、`db=13`。
 - 演示源文件副本已就位：`backend/uploads/demo_audio1~3.mp3`、`demo_note1~2.md`（5 个）。
 
 ## 2. 修改前必须做的事
