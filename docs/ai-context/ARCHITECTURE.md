@@ -46,8 +46,7 @@ javaee期末大作业/
 │   ├── demo_dataset.sql                标准演示态（5 场会议）
 │   ├── reset_demo.sql                  清业务数据，保留组织架构
 │   └── migration_*.sql                 历史增量迁移
-├── docs/                               架构、评测、答辩稿、ai-context、testing
-├── assets/                             课程材料（选题 PDF）
+├── docs/                               架构、评测、ai-context、testing、reference、design-templates
 ├── 答辩材料/                           实验报告、说明书、分工、评分点
 ├── 会议智记-答辩演示HTML源文件/         17 页答辩 HTML 与导出 PDF
 ├── 会议音频1/2/3.mp3、会议笔记1/2.md    5 场演示会议的源文件

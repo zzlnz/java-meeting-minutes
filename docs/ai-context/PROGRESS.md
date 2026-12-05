@@ -250,6 +250,8 @@
 
 ## 7. 最近完成的工作（按时间倒序）
 
+**2026-12-05 目录整理**：根目录可见条目从 29 降到 16；132MB 项目归档移到 `~/Desktop/归档/`；`design-templates/` 与选题 PDF 归入 `docs/`；新增 `docs/README.md` 索引；清理 `.DS_Store`、`backend/nohup.out`、`.run/`、`.screenshots/`；答辩材料、答辩 HTML 与根目录 5 个演示源文件按课程/冻结要求保持原位。
+
 **2026-12-05 基线固化与文档漂移修正**：提交 `0bf0226`（标签 `baseline-2026-12-05`，171 个文件）固化答辩前完整状态，工作区 clean；统一“待办确认派发=创建人/ADMIN”口径（README、AI 评测报告、架构文档）；修正手动纪要 `createdBy` 落库说明、AI 纪要 `1L` 已知限制、搜索“任意访问者（GET 无登录拦截）”口径与控制器计数口径；FACTS 补参会人 25 行，并注明 `information_schema.table_rows` 的 31 是 InnoDB 估算值、不能当事实。
 
 **2026-12-03 文档同步**：新增 `FACTS.md`、`DOC_SYNC.md`、`check-doc-drift.sh`；按当前工作区代码重写六份上下文；修正测试口径（118）、表数（13）、摘要（2000）、Session/Cookie、search/statistics/web/aop 等漂移；检查脚本通过。

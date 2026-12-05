@@ -83,6 +83,8 @@ if hits=$(grep -rnE \
   --exclude='check-doc-drift.sh' \
   --exclude-dir='evidence' \
   --exclude-dir='scripts' \
+  --exclude-dir='reference' \
+  --exclude-dir='design-templates' \
   "$STALE_RE" docs README.md 项目进度说明.md 2>/dev/null); then
   echo "$hits"
   hit_count=$(printf '%s\n' "$hits" | wc -l | tr -d ' ')
