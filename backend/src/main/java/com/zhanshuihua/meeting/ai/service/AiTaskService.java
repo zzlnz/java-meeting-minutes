@@ -1,6 +1,7 @@
 package com.zhanshuihua.meeting.ai.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.zhanshuihua.meeting.ai.config.AiProperties;
 import com.zhanshuihua.meeting.ai.dto.AiTaskVO;
 import com.zhanshuihua.meeting.ai.dto.BatchItemVO;
 import com.zhanshuihua.meeting.ai.entity.AiBatchItem;
@@ -35,6 +36,7 @@ public class AiTaskService {
     private final AiTaskRunner runner;
     private final MeetingFileMapper fileMapper;
     private final AiBatchItemMapper batchItemMapper;
+    private final AiProperties aiProperties;
 
     public AiTaskVO create(Long meetingId, Long operatorId) {
         meetingService.assertCanManage(meetingId, operatorId);
@@ -58,7 +60,7 @@ public class AiTaskService {
         task.setStatus("QUEUED");
         task.setProgress(0);
         task.setRetryCount(0);
-        task.setModel("qwen3.5:9b");
+        task.setModel(aiProperties.getLlm().getModel());
         taskMapper.insert(task);
 
         trigger(task.getId());
@@ -86,7 +88,7 @@ public class AiTaskService {
         task.setStage("QUEUED");
         task.setProgress(0);
         task.setRetryCount(0);
-        task.setModel("qwen3.5:9b");
+        task.setModel(aiProperties.getLlm().getModel());
         task.setBatchTotal(files.size());
         task.setBatchSucceeded(0);
         task.setBatchFailed(0);
@@ -234,6 +236,8 @@ public class AiTaskService {
         vo.setStage(task.getStage());
         vo.setProgress(task.getProgress());
         vo.setErrorMsg(task.getErrorMsg());
+        vo.setModel(task.getModel());
+        vo.setProvider(aiProperties.getLlm().getProvider());
         vo.setCostMs(task.getCostMs());
         vo.setBatchTotal(task.getBatchTotal() == null ? 0 : task.getBatchTotal());
         vo.setBatchSucceeded(task.getBatchSucceeded() == null ? 0 : task.getBatchSucceeded());

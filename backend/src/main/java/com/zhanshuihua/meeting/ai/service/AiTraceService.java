@@ -1,6 +1,7 @@
 package com.zhanshuihua.meeting.ai.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zhanshuihua.meeting.ai.config.AiProperties;
 import com.zhanshuihua.meeting.ai.entity.AiArtifact;
 import com.zhanshuihua.meeting.ai.entity.AiCallLog;
 import com.zhanshuihua.meeting.ai.llm.LlmClient;
@@ -21,6 +22,7 @@ public class AiTraceService {
     private final AiArtifactMapper artifactMapper;
     private final AiCallLogMapper callLogMapper;
     private final ObjectMapper objectMapper;
+    private final AiProperties aiProperties;
 
     public void artifact(Long taskId, String stage, Object payload) {
         try {
@@ -39,7 +41,7 @@ public class AiTraceService {
             AiCallLog l = new AiCallLog();
             l.setTaskId(taskId);
             l.setStage(stage);
-            l.setModel("qwen3.5:9b");
+            l.setModel(aiProperties.getLlm().getModel());
             l.setPrompt(prompt);
             l.setResponse(response.getContent());
             l.setLatencyMs((int) response.getLatencyMs());
@@ -57,7 +59,7 @@ public class AiTraceService {
             AiCallLog l = new AiCallLog();
             l.setTaskId(taskId);
             l.setStage(stage);
-            l.setModel("qwen3.5:9b");
+            l.setModel(aiProperties.getLlm().getModel());
             l.setPrompt(prompt);
             l.setResponse(errorMsg);
             l.setLatencyMs((int) latencyMs);

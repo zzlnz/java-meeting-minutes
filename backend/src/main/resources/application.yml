@@ -48,8 +48,13 @@ ai:
     initial-prompt: "参会人：张三、李四、王五；王五负责测试用例；术语：联调、接口文档、验证码、待办、JWT、鉴权、测试用例、前端页面、导出PDF"
     timeout-seconds: 600
   llm:
-    base-url: http://127.0.0.1:11434
-    model: qwen3.5:9b
+    # ollama=本地；cloud=OpenAI 兼容云端（DashScope / DeepSeek / 火山方舟等）
+    # 切换示例：AI_LLM_PROVIDER=cloud AI_LLM_BASE_URL=... AI_LLM_MODEL=... AI_LLM_API_KEY=...
+    provider: "${AI_LLM_PROVIDER:ollama}"
+    base-url: "${AI_LLM_BASE_URL:http://127.0.0.1:11434}"
+    model: "${AI_LLM_MODEL:qwen3.5:9b}"
+    api-key: "${AI_LLM_API_KEY:}"
+    json-mode: "${AI_LLM_JSON_MODE:true}"
     timeout-seconds: 300
     num-ctx: 16384
     temperature: 0.1

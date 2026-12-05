@@ -1,5 +1,6 @@
 package com.zhanshuihua.meeting.ai.service;
 
+import com.zhanshuihua.meeting.ai.config.AiProperties;
 import com.zhanshuihua.meeting.ai.entity.AiBatchItem;
 import com.zhanshuihua.meeting.ai.entity.AiTask;
 import com.zhanshuihua.meeting.ai.mapper.AiBatchItemMapper;
@@ -37,7 +38,7 @@ class AiTaskServiceTest {
         batchItemMapper = mock(AiBatchItemMapper.class);
         meetingService = mock(MeetingService.class);
         service = new AiTaskService(taskMapper, meetingService, mock(AiTaskRunner.class),
-                mock(MeetingFileMapper.class), batchItemMapper);
+                mock(MeetingFileMapper.class), batchItemMapper, new AiProperties());
     }
 
     @Test

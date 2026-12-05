@@ -74,6 +74,7 @@
     view: 'meetings',
     users: [],
     depts: [],
+    aiStatus: null,
     meeting: null,
     meetingTodos: [],
     minutes: null,
@@ -397,6 +398,45 @@
     const tree = await api('/api/dept/tree');
     state.deptTree = tree || [];
     state.depts = flattenDepts(tree || [], 0, []);
+  }
+
+  async function loadAiStatus() {
+    try {
+      state.aiStatus = await api('/api/ai/status');
+    } catch (e) {
+      state.aiStatus = null;
+    }
+    renderAiStatus();
+    renderAiEngine();
+  }
+
+  function aiProviderLabel(s) {
+    if (!s) return '在线';
+    if (!s.enabled) return '离线';
+    return s.provider === 'cloud' ? '云端' : '本地';
+  }
+
+  function renderAiStatus() {
+    const el = $('.ai-status');
+    if (!el) return;
+    const s = state.aiStatus;
+    const label = aiProviderLabel(s);
+    el.innerHTML = '<span class="pulse"></span><span></span>';
+    el.lastElementChild.textContent = '会议助理 · ' + label;
+    el.classList.toggle('offline', !!(s && !s.enabled));
+    el.title = s ? (s.provider === 'cloud' ? '云端模型：' : '本地模型：') + (s.model || '—') : '';
+  }
+
+  function renderAiEngine() {
+    const el = $('#aiEngine');
+    if (!el) return;
+    const s = state.aiStatus;
+    if (!s) {
+      el.textContent = '';
+      return;
+    }
+    el.textContent = 'AI 引擎：' + aiProviderLabel(s) + ' · ' + (s.model || '—')
+      + (s.asrProvider === 'mock' ? ' · ASR 模拟' : '');
   }
 
   function userOptions(selected) {
@@ -1266,6 +1306,7 @@
                 <div class="row"><b id="aiStageText">排队中</b><span id="aiPercent">0%</span></div>
                 <div class="bar"><i id="aiBar"></i></div>
                 <div class="ai-stage" id="aiHint">正在准备…</div>
+                <div class="ai-engine" id="aiEngine"></div>
               </div>`, 'sec-info')}
             ${docSection('贰', '会议文件', renderFilesCard(m, files), 'sec-files')}
             ${docSection('叁', '会议纪要', minutesHtml, 'sec-minutes')}
@@ -1302,6 +1343,7 @@
     }
     bindFileInput();
     bindFileSelection();
+    renderAiEngine();
   }
 
   function canEditMeeting(m) {
@@ -2020,10 +2062,11 @@
     const percent = (task.status === 'SUCCESS' || partial) ? 100 : Math.min(100, task.progress || 0);
     const stageText = task.stage ? (STAGES[task.stage] || task.stage) : (STAGES[task.status] || task.status);
     const cls = task.status === 'SUCCESS' ? 'ok' : (task.status === 'FAILED' ? 'bad' : (partial ? 'warn' : 'run'));
+    const modelSuffix = task.model ? ' · ' + task.model : '';
 
     let meta;
     if (running) {
-      meta = stageText + ' · ' + percent + '%';
+      meta = stageText + ' · ' + percent + '%' + modelSuffix;
       if (task.batchTotal > 0) {
         const done = (task.batchSucceeded || 0) + (task.batchFailed || 0);
         meta += ' · ' + done + '/' + task.batchTotal + ' 文件';
@@ -2033,10 +2076,11 @@
       meta = task.batchTotal > 0
         ? '批量完成 ' + task.batchSucceeded + '/' + task.batchTotal + ' 个文件，点击查看结果'
         : '整理完成，点击查看草稿';
+      meta += modelSuffix;
     } else if (partial) {
-      meta = '部分完成 ' + task.batchSucceeded + '/' + task.batchTotal + '，' + task.batchFailed + ' 个文件失败';
+      meta = '部分完成 ' + task.batchSucceeded + '/' + task.batchTotal + '，' + task.batchFailed + ' 个文件失败' + modelSuffix;
     } else {
-      meta = '整理失败';
+      meta = '整理失败' + modelSuffix;
     }
 
     card.className = 'task-card ' + cls;
@@ -4198,7 +4242,7 @@
     });
 
     try {
-      await Promise.all([loadUsers(), loadDepts()]);
+      await Promise.all([loadUsers(), loadDepts(), loadAiStatus()]);
     } catch (e) {
       toast('加载基础数据失败：' + e.message, 'err');
     }

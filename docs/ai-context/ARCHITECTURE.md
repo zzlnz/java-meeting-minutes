@@ -90,7 +90,7 @@ flowchart LR
     T --> P[Python + mlx-whisper]
     A --> PL[MinutesPipeline]
     PL --> L[LlmClient]
-    L --> O[Ollama qwen3.5:9b]
+    L --> O[Ollama qwen3.5:9b<br/>或 OpenAI 兼容云端]
     A --> TR[(ai_task / ai_batch_item / ai_artifact / ai_call_log)]
     S --> N[NotifyService / AuditService]
     N --> DB
@@ -426,7 +426,7 @@ sequenceDiagram
     R->>P: TextChunker 切块（1200/100）
     loop 每块
         R->>P: extract()
-        P->>LLM: /api/chat format=json
+        P->>LLM: /api/chat 或 /chat/completions
         LLM-->>P: AiMinutesJson
         P->>DB: ai_call_log / ai_artifact
     end
@@ -561,6 +561,7 @@ flowchart LR
     Browser[浏览器] -->|HTTP :8080| Boot[Spring Boot jar]
     Boot --> MySQL[(MySQL 8.4 :3306 / meeting_ai)]
     Boot -->|HTTP :11434| Ollama[Ollama qwen3.5:9b]
+    Boot -.->|可选 HTTPS| Cloud[OpenAI 兼容云端 LLM]
     Boot -->|ProcessBuilder| Py[Python + mlx-whisper]
     Py --> Whisper[(whisper-large-v3-turbo)]
     Boot --> Uploads[(backend/uploads)]

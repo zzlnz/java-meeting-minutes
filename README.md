@@ -1,7 +1,7 @@
 # 会议智记 · 企业级智能会议纪要与待办生成系统
 
 > JavaEE 期末大作业 · 企业办公 2
-> 传统 SSM 业务底座 + 本地 AI 增强：本地语音转写、本地大模型生成纪要、结构化抽取待办
+> 传统 SSM 业务底座 + 本地/云端可切换 AI 增强：本地语音转写、本地或云端大模型生成纪要、结构化抽取待办
 
 ## 1. 项目定位
 
@@ -28,13 +28,13 @@ AI 只做三件事，且全部只产出草稿：
 | 后端 | Spring Boot 3.3.5、MyBatis-Plus 3.5.7、MySQL 8.4 |
 | 前端 | 原生 HTML / CSS / JavaScript（无构建、无 CDN，局域网可离线演示） |
 | 语音转写 | mlx-whisper + `whisper-large-v3-turbo`（Apple Silicon） |
-| 大模型 | Ollama + `qwen3.5:9b`，`format=json`、`temperature=0.1` |
+| 大模型 | 默认 Ollama + `qwen3.5:9b`；可切任意 OpenAI 兼容云端端点（`ai.llm.provider=cloud`） |
 | 异步 | Spring `@Async` 线程池 + `ai_task` 状态机 + 前端轮询 |
 | 定时 | Spring `@Scheduled` 每天 09:00 扫描逾期待办；每 5 分钟回收超时 AI 任务 |
 | 会话 | BCrypt + HttpSession + HttpOnly Cookie（演示级，未接完整 Spring Security） |
 | 检索 | `JdbcTemplate` + SQL `LIKE`（会议/纪要/待办/文件） |
 | AOP | `ServiceTimingAspect` 统计 Service 耗时，≥200ms 记 WARN |
-| 测试 | JUnit 5 + Mockito + `@SpringBootTest`；14 个测试类、118 个用例 |
+| 测试 | JUnit 5 + Mockito + `@SpringBootTest`；15 个测试类、120 个用例 |
 
 ## 3. 功能清单
 
@@ -150,7 +150,7 @@ javaee期末大作业/
 │   │   ├── common/web/       Filter/Interceptor/Servlet/Listener/页面跳转
 │   │   ├── common/aop/       Service 耗时监控
 │   │   └── auth/             登录 + Session/Cookie
-│   ├── src/test/java/        14 个测试类、118 个用例
+│   ├── src/test/java/        15 个测试类、120 个用例
 │   └── src/main/resources/static/   前端页面（index/app/demo + app.js/app.css/todo-sort.js）
 ├── db/                       数据库脚本（schema / seed / demo / reset / migration）
 ├── docs/                     架构、评测、ai-context、testing、reference（选题 PDF）、design-templates（UI 参考）
@@ -279,6 +279,25 @@ java -jar target/meeting-ai-0.0.1-SNAPSHOT.jar
 | liuyang | 刘洋 | EMPLOYEE | 测试组 |
 
 文档不记录演示密码；登录页/本地演示配置中的固定值仅用于课程演示，不能用于真实环境。
+
+### 5.5 云端 LLM 备选（可选）
+
+默认仍走本地 Ollama，不联网也能答辩。需要云端时，改环境变量后重启即可，不用改代码：
+
+```bash
+export AI_LLM_PROVIDER=cloud
+export AI_LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+export AI_LLM_MODEL=qwen-plus
+export AI_LLM_API_KEY=你的Key
+./start.sh restart
+```
+
+要求端点兼容 OpenAI 的 `/chat/completions`。阿里云百炼、DeepSeek、火山方舟等都可以这样接。
+
+- ASR 不变，仍然走本地 `mlx-whisper`；只有“生成纪要/待办”的模型换云。
+- 若云端不支持 `response_format=json_object`，加 `export AI_LLM_JSON_MODE=false`。
+- 页面左下角会显示“会议助理 · 本地/云端”，会议详情 AI 进度区会显示实际模型名。
+- 状态接口：`GET /api/ai/status`；恢复本地只需 `unset` 这些变量后重启。
 
 ## 6. 三幕演示
 

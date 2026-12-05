@@ -29,8 +29,14 @@ public class AiProperties {
 
     @Data
     public static class Llm {
+        /** ollama=本地；cloud=任意 OpenAI 兼容云端端点 */
+        private String provider = "ollama";
         private String baseUrl = "http://127.0.0.1:11434";
         private String model = "qwen3.5:9b";
+        /** 云端 API Key；本地 Ollama 留空 */
+        private String apiKey = "";
+        /** 云端是否要求 response_format=json_object；端点不支持时可关掉 */
+        private boolean jsonMode = true;
         private int timeoutSeconds = 300;
         private int numCtx = 16384;
         private double temperature = 0.1;
