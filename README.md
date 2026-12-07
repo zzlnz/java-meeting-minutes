@@ -153,9 +153,8 @@ javaee期末大作业/
 │   ├── src/test/java/        15 个测试类、120 个用例
 │   └── src/main/resources/static/   前端页面（index/app/demo + app.js/app.css/todo-sort.js）
 ├── db/                       数据库脚本（schema / seed / demo / reset / migration）
-├── docs/                     架构、评测、ai-context、testing、reference（选题 PDF）、design-templates（UI 参考）
-├── 答辩材料/                 答辩 Word、架构图、流水线图、PPT 生成指令
-├── 会议智记-答辩演示HTML源文件/  17 页答辩 HTML 与导出的 PDF
+├── docs/                     架构、评测、ai-context、testing（仅剩指针）、reference（选题 PDF）、design-templates（UI 参考）
+├──（答辩材料与答辩演示 HTML/PDF 已移出仓库，位于仓库同级 `../答辩材料/`、`../会议智记-答辩演示HTML源文件/`）
 ├── 会议音频1.mp3 / 2 / 3     5 场演示会议中的 3 场 AI 会议源音频
 ├── 会议笔记1.md / 会议笔记2.md  5 场演示会议中的 2 场手工会议源笔记
 ├── logs/                     运行日志（自动生成，不纳入 Git）

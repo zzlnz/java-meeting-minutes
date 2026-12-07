@@ -46,9 +46,8 @@
 │   ├── demo_dataset.sql                标准演示态（5 场会议）
 │   ├── reset_demo.sql                  清业务数据，保留组织架构
 │   └── migration_*.sql                 历史增量迁移
-├── docs/                               架构、评测、ai-context、testing、reference、design-templates
-├── 答辩材料/                           实验报告、说明书、分工、评分点
-├── 会议智记-答辩演示HTML源文件/         17 页答辩 HTML 与导出 PDF
+├── docs/                               架构、评测、ai-context、testing（仅剩指针）、reference、design-templates
+├──（答辩材料与答辩演示 HTML 源文件已移出仓库，在仓库同级 `../答辩材料/`、`../会议智记-答辩演示HTML源文件/`）
 ├── 会议音频1/2/3.mp3、会议笔记1/2.md    5 场演示会议的源文件
 ├── start.sh / start.command / start.bat / start.ps1
 ├── README.md

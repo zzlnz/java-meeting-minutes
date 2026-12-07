@@ -28,7 +28,7 @@
 | 改前端静态资源 | `FACTS.md` 的 `static_version`（三份 HTML 同步 bump） | `ARCHITECTURE.md` 前端结构 |
 | 新增/推翻技术方案 | `DECISIONS.md` 新增 D-0xx，旧条目标“已废弃”不删除 | `ARCHITECTURE.md` |
 | 功能完成/状态变化 | `PROGRESS.md`；有验证结果再写 `TESTING.md` | `README.md` 功能清单 |
-| 改演示数据 | `FACTS.md` §4、`db/demo_dataset.sql`、`TESTING.md`、报告/说明书/答辩材料 | `README.md` §8 |
+| 改演示数据 | `FACTS.md` §4、`db/demo_dataset.sql`、`TESTING.md` | `README.md` §8（答辩件已出仓，提交前单独核对，不属本仓库同步范围） |
 | 改权限/身份语义 | `ARCHITECTURE.md` §权限、`PROJECT.md`、`AGENTS.md` 不变量 | `docs/待办派发工作流.md` |
 
 ## 3. 每次任务的标准收尾
