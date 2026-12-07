@@ -1,7 +1,7 @@
 # 事实快照（FACTS）
 
 > 本文件是**文档里的数字基准**，不是架构说明。架构看 [ARCHITECTURE.md](ARCHITECTURE.md)，进度看 [PROGRESS.md](PROGRESS.md)。
-> 最后核对：**2026-12-07（Asia/Shanghai）**
+> 最后核对：**2026-12-08（Asia/Shanghai）**
 > 核对命令：`bash docs/ai-context/check-doc-drift.sh`
 > 硬规则：任何会改变下面数字的代码改动，必须同步更新本文件；检查脚本不通过，不算完成任务。
 
@@ -14,7 +14,7 @@ test_cases=120
 db_tables=13
 controllers=18
 method_mappings=68
-static_version=20261205p7
+static_version=20261208p1
 demo_upload_files=5
 <!-- FACTS:CHECK:END -->
 

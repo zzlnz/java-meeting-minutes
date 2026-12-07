@@ -2,7 +2,7 @@
 
 > **所有后续 Agent 开始工作前，先读本文件，再读 [FACTS.md](FACTS.md) / [PROJECT.md](PROJECT.md) / [ARCHITECTURE.md](ARCHITECTURE.md) / [PROGRESS.md](PROGRESS.md) / [DECISIONS.md](DECISIONS.md) / [TESTING.md](TESTING.md) / [DOC_SYNC.md](DOC_SYNC.md)。**
 > 当前快照：**2026-12-07**。代码是事实来源；文档是项目记忆；Git 是修改记录；测试是质量依据。
-> 当前规模：**125 个主源码 Java 文件、15 个测试类、120 个用例、13 张表、18 个 MVC 注解类（15 个业务 RestController + 1 页面 Controller + 2 全局 Advice）、68 个方法级映射**；前端 `app.js` 约 4512 行，静态版本 `?v=20261205p7`。
+> 当前规模：**125 个主源码 Java 文件、15 个测试类、120 个用例、13 张表、18 个 MVC 注解类（15 个业务 RestController + 1 页面 Controller + 2 全局 Advice）、68 个方法级映射**；前端 `app.js` 约 4569 行，静态版本 `?v=20261208p1`。
 > 数字口径以 [FACTS.md](FACTS.md) 为准；改完必须跑 `bash docs/ai-context/check-doc-drift.sh`。
 
 ## 1. 项目基本盘
@@ -59,7 +59,7 @@
 
 ### 4.2 前端
 
-- 单文件 `app.js` 是 IIFE（约 4512 行），新增页面逻辑沿用现有函数/`state` 模式；不要在文件外 new 全局变量。
+- 单文件 `app.js` 是 IIFE（约 4569 行），新增页面逻辑沿用现有函数/`state` 模式；不要在文件外 new 全局变量。
 - 所有用户输入插入 HTML 前必须 `esc()`；不要直接拼 `innerHTML`。
 - 请求统一走 `api(path, opts)`；不要另写 fetch 绕过错误处理。
 - 时间输入默认值用 `localDateTimeValue()`；**禁止** `toISOString().slice(0,16)`（UTC 偏移 bug）。

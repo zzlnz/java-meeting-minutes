@@ -224,8 +224,14 @@ function Invoke-EnsureOllama {
 }
 
 function Invoke-CheckOptional {
-  Write-Warn "Windows 不支持 mlx-whisper，录音转写不可用；文字稿与纯业务功能不受影响"
-  if (-not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue)) {
+  $asrPython = $env:AI_ASR_PYTHON
+  if ($asrPython -and (Test-Path $asrPython)) {
+    Write-Ok "ASR 解释器就绪：$asrPython"
+  } else {
+    Write-Warn "未找到 ASR 解释器（AI_ASR_PYTHON），录音转写不可用；文字稿与纯业务功能不受影响"
+  }
+  $ffmpeg = $env:AI_ASR_FFMPEG
+  if (-not ($ffmpeg -and (Test-Path $ffmpeg)) -and -not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue)) {
     Write-Warn "未找到 ffmpeg，音频转码会失败（可选组件）"
   }
 }

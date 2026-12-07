@@ -91,6 +91,7 @@
     todoKeyword: '',
     todoMeeting: null,
     todoRecords: [],
+    queueSelected: new Set(),
     todoCacheKey: null,
     todoCreatedTotal: 0,
     todoSort: TodoSort.normalize({
@@ -138,43 +139,20 @@
     return `<span class="pill ${v[1]}">${esc(v[0])}</span>`;
   }
 
-  /* ---------- 文档版式辅助 ---------- */
-  const ISSUE_NO = '第 23 期';
-  const STAMP_TONE = {
-    PUBLISHED: 'seal', ONGOING: 'ink', DRAFT: 'dashed',
-    MINUTES_PENDING: 'dashed', FINISHED: 'ink', CANCELLED: 'muted'
-  };
-
-  function docHead(left, right) {
-    return `<div class="doc-head"><span class="doc-issue">${esc(left)}</span><span class="doc-date">${esc(right)}</span></div>`;
+  /* ---------- 页面版式辅助 ---------- */
+  function pageHead(title, sub, actionsHtml = '') {
+    return `<header class="page-head"><div><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ''}</div>${actionsHtml ? `<div class="head-actions">${actionsHtml}</div>` : ''}</header>`;
   }
 
-  function docFoot(page = 1) {
-    return `<div class="doc-foot"><span>会议智记 · 内部材料</span><span>— ${page} —</span><span>${ISSUE_NO}</span></div>`;
-  }
-
-  function docTitleRow(title, sub, stampHtml = '') {
-    return `<div class="doc-title-row"><div><h2 class="doc-title">${title}</h2>${sub ? `<p class="doc-sub">${sub}</p>` : ''}</div>${stampHtml}</div>`;
-  }
-
-  function docMeta(items) {
-    return `<div class="doc-meta">${items.map(([k, v]) => `<span><b>${esc(k)}</b>${v}</span>`).join('')}</div>`;
-  }
-
-  function docSection(no, title, body, id = '') {
-    return `<section class="doc-section"${id ? ` id="${id}"` : ''}>
-      <h3 class="doc-section-title"><em>${no}</em>${esc(title)}<span class="doc-rule"></span></h3>
-      <div class="doc-section-body">${body}</div>
+  function sectionCard(title, body, id = '', headExtra = '') {
+    return `<section class="card section-card"${id ? ` id="${id}"` : ''}>
+      <div class="card-head"><h3>${esc(title)}</h3>${headExtra}</div>
+      <div class="section-body">${body}</div>
     </section>`;
   }
 
-  function stamp(text, tone = 'ink', extra = '') {
-    return `<span class="stamp stamp-${tone}${extra ? ' ' + extra : ''}">${esc(text)}</span>`;
-  }
-
   function meetingStamp(status) {
-    const v = MEETING_STATUS[status] || [status || '—', 'gray'];
-    return stamp(v[0], STAMP_TONE[status] || 'muted');
+    return pill(MEETING_STATUS, status);
   }
 
   function priorityText(p) {
@@ -807,39 +785,33 @@
     const todayLabel = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(now);
 
     $('#view').innerHTML = `
-      <div class="doc">
-        ${docHead('MEETING MINUTES / 工作台', `${todayLabel} · ${ISSUE_NO}`)}
-        <div class="doc-title-row">
-          <div>
-            <h2 class="doc-title">${greeting}，${esc(user.name)}</h2>
-            <p class="doc-sub">今天有 ${todays.length} 场会议 · ${myTodos.length} 件待办需要处理</p>
-          </div>
-          <div class="stamp stamp-seal stamp-lg">今日<br>纪要</div>
-        </div>
-        <div class="doc-meta">
+      <div class="page">
+        ${pageHead(`${greeting}，${esc(user.name)}`, `今天有 ${todays.length} 场会议 · ${myTodos.length} 件待办需要处理`)}
+        <div class="page-meta">
           <span><b>今日会议</b>${todays.length}</span>
           <span><b>待我处理</b>${myTodos.length}</span>
           <span><b>已逾期</b>${overdue}</span>
         </div>
-        <div class="doc-layout">
-          <div class="doc-body">
-            ${docSection('壹', '今日议程', `<div class="timeline">${timelineHtml}</div>${upcomingHtml}`)}
-            ${docSection('贰', '待我处理', (todoRows || '<div class="empty">没有待处理的任务</div>') + sectionMore('mine', myTodos.length))}
-            ${docSection('叁', '我发起的待确认', (draftRows || '<div class="empty">没有待确认的草稿</div>') + sectionMore('draft', drafts.length))}
-            ${docSection('肆', '接下来', meetingRows || '<div class="empty">没有需要推进的会议</div>')}
+        <div class="page-layout">
+          <div class="page-main">
+            ${sectionCard('今日议程', `<div class="timeline">${timelineHtml}</div>${upcomingHtml}`)}
+            ${sectionCard('待我处理', (todoRows || '<div class="empty">没有待处理的任务</div>') + sectionMore('mine', myTodos.length))}
+            ${sectionCard('我发起的待确认', (draftRows || '<div class="empty">没有待确认的草稿</div>') + sectionMore('draft', drafts.length))}
+            ${sectionCard('接下来', meetingRows || '<div class="empty">没有需要推进的会议</div>')}
           </div>
-          <aside class="doc-margin">
-            <h4>助理批注</h4>
-            <div class="margin-note"><b>01</b>今日 ${todays.length} 场会议，${myTodos.length} 件待办待处理。</div>
-            <div class="margin-note"><b>02</b>${overdue > 0 ? `有 ${overdue} 件已逾期，建议优先处理。` : '暂无逾期，节奏正常。'}</div>
-            <div class="margin-note"><b>03</b>纪要发布与待办派发都需人工确认，助理只产草稿。</div>
-            <div class="margin-actions">
-              <button class="btn primary" data-act="new-meeting">+ 新建会议</button>
-              <button class="btn ghost" data-act="go-todos">去待办中心</button>
+          <aside class="page-side">
+            <div class="side-card">
+              <h4>助理批注</h4>
+              <div class="side-note"><b>01</b>今日 ${todays.length} 场会议，${myTodos.length} 件待办待处理。</div>
+              <div class="side-note"><b>02</b>${overdue > 0 ? `有 ${overdue} 件已逾期，建议优先处理。` : '暂无逾期，节奏正常。'}</div>
+              <div class="side-note"><b>03</b>纪要发布与待办派发都需人工确认，助理只产草稿。</div>
+              <div class="side-actions">
+                <button class="btn primary" data-act="new-meeting">+ 新建会议</button>
+                <button class="btn ghost" data-act="go-todos">去待办中心</button>
+              </div>
             </div>
           </aside>
         </div>
-        ${docFoot(1)}
       </div>`;
   }
 
@@ -870,9 +842,8 @@
       .join('');
 
     $('#view').innerHTML = `
-      <div class="doc">
-        ${docHead('MEETING CATALOGUE / 会议目录', `${data.total} 场 · ${ISSUE_NO}`)}
-        ${docTitleRow('会议目录', '按时间排列；点击任意一行进入会议记录', `<button class="btn primary" data-act="new-meeting">+ 新建会议</button>`)}
+      <div class="page">
+        ${pageHead('会议目录', `共 ${data.total} 场 · 点击任意一行进入会议记录`, '<button class="btn primary" data-act="new-meeting">+ 新建会议</button>')}
         <div class="filter-bar">
           <div class="chips">${chips}</div>
           <input id="mSearch" class="search-input" placeholder="搜索会议标题，回车确认" value="${esc(state.meetingFilter.keyword)}">
@@ -882,7 +853,6 @@
             <thead><tr><th>会议</th><th>发起人</th><th>参会人</th><th>状态</th><th>转写</th></tr></thead>
             <tbody>${rows}</tbody></table>` : '<div class="empty">没有符合条件的会议，调整筛选或新建一场</div>'}
         </div>
-        ${docFoot(2)}
       </div>`;
 
     const search = $('#mSearch');
@@ -1496,27 +1466,19 @@
     const main = nextAction(m, minutes);
 
     $('#view').innerHTML = `
-      <div class="doc">
-        ${docHead(`MEETING RECORD / MT-${String(m.id).padStart(4, '0')}`, `${esc(m.deptName || '内部会议')} · ${ISSUE_NO}`)}
-        <div class="doc-title-row">
-          <div>
-            <h2 class="doc-title">${esc(m.title)}</h2>
-            <p class="doc-sub">${esc(m.deptName || '—')} · 发起人 ${esc(m.organizerName || '—')}</p>
-          </div>
-          <div class="doc-title-side">
-            ${meetingStamp(m.status)}
-            <button class="btn ghost" data-act="back-meetings">← 返回目录</button>
-          </div>
-        </div>
-        <div class="doc-meta">
+      <div class="page">
+        ${pageHead(esc(m.title), `${esc(m.deptName || '—')} · 发起人 ${esc(m.organizerName || '—')}`, `
+          ${meetingStamp(m.status)}
+          <button class="btn ghost" data-act="back-meetings">← 返回目录</button>`)}
+        <div class="page-meta">
           <span><b>开始</b>${fmt(m.startTime)}</span>
           <span><b>结束</b>${esc(meetingEndText(m))}</span>
           <span><b>地点</b>${esc(m.location || '—')}</span>
           <span><b>模板</b>${esc((MEETING_TEMPLATES[m.templateType] || MEETING_TEMPLATES.GENERAL)[0])}</span>
         </div>
-        <div class="doc-layout">
-          <div class="doc-body">
-            ${docSection('壹', '会议信息', `
+        <div class="page-layout">
+          <div class="page-main">
+            ${sectionCard('会议信息', `
               <div class="meta-grid">
                 <div class="meta-item"><div class="k">开始时间</div><div class="v">${fmt(m.startTime)}</div></div>
                 <div class="meta-item"><div class="k">结束时间</div><div class="v">${esc(meetingEndText(m))}</div>
@@ -1532,10 +1494,10 @@
                 <div class="ai-stage" id="aiHint">正在准备…</div>
                 <div class="ai-engine" id="aiEngine"></div>
               </div>`, 'sec-info')}
-            ${docSection('贰', '会议文件', renderFilesCard(m, files), 'sec-files')}
-            ${docSection('叁', '会议纪要', minutesHtml, 'sec-minutes')}
-            ${docSection('肆', '待办', todoHtml, 'sec-todos')}
-            ${docSection('附录', '转写全文', `
+            ${sectionCard('会议文件', renderFilesCard(m, files), 'sec-files')}
+            ${sectionCard('会议纪要', minutesHtml, 'sec-minutes')}
+            ${sectionCard('待办', todoHtml, 'sec-todos')}
+            ${sectionCard('转写全文', `
               <details class="transcript-card">
                 <summary class="card-head"><h3>转写全文</h3><span class="muted">${m.hasTranscript ? '来源：' + (m.audioName ? 'ASR' : '手工录入') : '点击展开'}</span></summary>
                 ${m.hasTranscript
@@ -1543,18 +1505,19 @@
                   : '<div class="empty">还没有转写文本。上传录音后自动整理，或直接上传 txt 文字稿。</div>'}
               </details>`, 'sec-transcript')}
           </div>
-          <aside class="doc-margin">
-            <h4>下一步</h4>
-            ${main ? `<div class="margin-note"><b>ACTION</b>${esc(main.label)}<br><span class="muted">${esc(main.hint)}</span></div>`
-              : '<div class="margin-note"><b>—</b>当前没有需要你处理的动作。</div>'}
-            <div class="margin-note"><b>NOTE</b>AI 只产草稿；发布纪要与派发待办都需要人工确认。</div>
-            <div class="margin-actions">
-              ${canEditMeeting(m) ? `<button class="btn" data-act="edit-meeting" data-id="${m.id}">编辑会议信息</button>` : ''}
-              <button class="btn ghost" data-act="back-meetings">返回会议目录</button>
+          <aside class="page-side">
+            <div class="side-card">
+              <h4>下一步</h4>
+              ${main ? `<div class="side-note"><b>ACTION</b>${esc(main.label)}<br><span class="muted">${esc(main.hint)}</span></div>`
+                : '<div class="side-note"><b>—</b>当前没有需要你处理的动作。</div>'}
+              <div class="side-note"><b>NOTE</b>AI 只产草稿；发布纪要与派发待办都需要人工确认。</div>
+              <div class="side-actions">
+                ${canEditMeeting(m) ? `<button class="btn" data-act="edit-meeting" data-id="${m.id}">编辑会议信息</button>` : ''}
+                <button class="btn ghost" data-act="back-meetings">返回会议目录</button>
+              </div>
             </div>
           </aside>
         </div>
-        ${docFoot(3)}
       </div>`;
 
     const fileSearch = $('#fileSearch');
@@ -3571,9 +3534,11 @@
             'note-due ' + due.cls)}
         </div>
         <h4 class="note-title">${esc(t.content)}</h4>
+        ${t.sourceQuote ? `<div class="note-evidence" title="${esc(t.sourceQuote)}">依据：${esc(t.sourceQuote.slice(0, 60))}</div>` : ''}
         <div class="note-meta-row">
           ${inlineField(t, 'priority', priorityLabel, priorityClass)}
           <span class="note-chip">${t.source === 'AI' ? '助理整理' : '手写'}</span>
+          ${t.confidence !== null && t.confidence !== undefined ? `<span class="note-chip${Number(t.confidence) < 0.6 ? ' chip-high' : ''}">置信度 ${t.confidence}</span>` : ''}
           <span class="note-status ${statusInfo[1]}">${esc(statusInfo[0])}</span>
         </div>
         <div class="note-foot">
@@ -3595,20 +3560,39 @@
       </div>`;
     }).join('');
 
-    // 列表视图
-    const rows = sortedRecords.map((t) => `
-      <tr class="${t._groupStart ? 'group-start' : ''}" data-todo-id="${t.id}" data-meeting-id="${t.meetingId || ''}">
-        <td>
-          <div class="content">${esc(t.content)}</div>
-          ${t.meetingId ? `<div class="sub">${meetingLinkHtml(t, 'inline-meeting')}</div>` : ''}
-        </td>
-        <td>${inlineField(t, 'assignee', t.assigneeName ? esc(t.assigneeName) : '<span class="pill amber">待指派</span>')}</td>
+    // 列表视图：DRAFT 行渲染为行内审核队列
+    const rows = sortedRecords.map((t) => {
+      const isQueue = confirmableDraft(t);
+      const checked = state.queueSelected.has(Number(t.id));
+      const lowConf = t.confidence !== null && t.confidence !== undefined && Number(t.confidence) < 0.6;
+      const contentCell = isQueue ? `
+        <div class="queue-content">
+          <input type="checkbox" class="queue-check" data-act="queue-check" data-id="${t.id}" ${checked ? 'checked' : ''} aria-label="选择这条待办">
+          <div>
+            <div class="content">${esc(t.content)}</div>
+            ${t.sourceQuote ? `<div class="queue-evidence" title="${esc(t.sourceQuote)}">依据：${esc(t.sourceQuote.slice(0, 80))}</div>` : ''}
+            ${t.confidence !== null && t.confidence !== undefined ? `<span class="queue-confidence${lowConf ? ' low' : ''}">置信度 ${t.confidence}</span>` : ''}
+            ${t.meetingId ? `<div class="sub">${meetingLinkHtml(t, 'inline-meeting')}</div>` : ''}
+          </div>
+        </div>` : `
+        <div class="content">${esc(t.content)}</div>
+        ${t.meetingId ? `<div class="sub">${meetingLinkHtml(t, 'inline-meeting')}</div>` : ''}`;
+      const actionsCell = isQueue ? `
+        <button class="btn sm primary" data-act="queue-dispatch" data-id="${t.id}" ${t.assigneeId ? '' : 'disabled title="先指派负责人"'}>派发</button>
+        <button type="button" class="btn sm ghost row-more-trigger" data-act="todo-more" data-todo-id="${t.id}"
+          data-more="${esc(JSON.stringify([{ act: 'todo-status', label: '忽略', status: 'CANCELLED' }]))}">更多</button>`
+        : todoActions(t);
+      return `
+      <tr class="${t._groupStart ? 'group-start' : ''}${isQueue ? ' queue-row' : ''}" data-todo-id="${t.id}" data-meeting-id="${t.meetingId || ''}">
+        <td>${contentCell}</td>
+        <td>${inlineField(t, 'assignee', t.assigneeName ? esc(t.assigneeName) : '<span class="queue-unassigned">待指派</span>')}</td>
         <td>${inlineField(t, 'due', fmt(t.dueTime))}</td>
         <td>${inlineField(t, 'priority', priorityText(t.priority))}</td>
         <td>${t.source === 'AI' ? '<span class="pill purple">助理</span>' : '<span class="pill gray">手动</span>'}</td>
         <td>${todoStatusPill(t)}</td>
-        <td>${todoActions(t)}</td>
-      </tr>`).join('');
+        <td>${actionsCell}</td>
+      </tr>`;
+    }).join('');
 
     const boardHtml = `
       <div class="todo-board">
@@ -3637,7 +3621,10 @@
         data-field="${field}">${label}<span>${mark}</span></button>`;
     };
 
-    const listHtml = `<div class="card table-card ledger">
+    const queueDrafts = sortedRecords.filter(confirmableDraft);
+    const batchBarHtml = (state.todoView === 'list' && queueDrafts.length)
+      ? `<div class="batch-bar" id="queueBatchBar">${queueBarInner()}</div>` : '';
+    const listHtml = `${batchBarHtml}<div class="card table-card ledger">
       ${rows ? `<table><thead><tr><th>内容</th><th>${sortHeader('assignee', '负责人')}</th><th>${sortHeader('due', '截止日期')}</th><th>${sortHeader('priority', '重要度')}</th><th>${sortHeader('source', '来源')}</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table>`
         : `<div class="empty">${emptyText}</div>`}
     </div>`;
@@ -3647,9 +3634,8 @@
     const sortDirText = state.todoSort.dir === 'asc' ? '升序 ↑' : '降序 ↓';
 
     $('#view').innerHTML = `
-      <div class="doc">
-        ${docHead('TODO NOTES / 待办便签', `${new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())} · ${ISSUE_NO}`)}
-        ${docTitleRow('待办便签', '拖拽派发，确认后通知负责人；列表视图保留批量操作', stamp(String(records.length) + ' 张', 'dashed'))}
+      <div class="page">
+        ${pageHead('待办中心', '草稿行内审核派发；便签视图可拖拽到同事完成派发', '<button class="btn primary" data-act="create-todo">+ 新建待办</button>')}
         <div class="todo-toolbar">
           <div class="tabs">${tabsHtml}</div>
           <div class="todo-tools">
@@ -3663,11 +3649,9 @@
               <button class="${state.todoView === 'board' ? 'on' : ''}" data-act="todo-view" data-view="board">便签</button>
               <button class="${state.todoView === 'list' ? 'on' : ''}" data-act="todo-view" data-view="list">列表</button>
             </div>
-            <button class="btn" data-act="create-todo">+ 新建待办</button>
           </div>
         </div>
         ${state.todoView === 'board' ? boardHtml : listHtml}
-        ${docFoot(4)}
       </div>`;
 
     bindTodoBoard();
@@ -3907,6 +3891,37 @@
     }
   }
 
+  /* ---------- 行内审核队列 ---------- */
+  function confirmableDraft(t) {
+    return t.dispatchStatus === 'DRAFT' && t.status !== 'CANCELLED' && canConfirmDraft(t);
+  }
+
+  function queueBarInner() {
+    const drafts = (state.todoRecords || []).filter(confirmableDraft);
+    const sel = drafts.filter((t) => state.queueSelected.has(Number(t.id)));
+    const unassigned = sel.filter((t) => !t.assigneeId).length;
+    const allChecked = drafts.length > 0 && sel.length === drafts.length;
+    return `
+      <label class="check-row" style="padding:0"><input type="checkbox" class="queue-check" data-act="queue-select-all" ${allChecked ? 'checked' : ''}> 全选</label>
+      <span class="batch-count">已选 ${sel.length} 条</span>
+      ${unassigned ? `<span class="batch-hint">${unassigned} 条待指派，先指派或取消勾选</span>` : ''}
+      <span class="spacer"></span>
+      <button class="btn sm ghost" data-act="queue-clear" ${sel.length ? '' : 'disabled'}>清除选择</button>
+      <button class="btn sm primary" data-act="queue-batch" ${sel.length && !unassigned ? '' : 'disabled'}>派发已选 ${sel.length} 条</button>`;
+  }
+
+  function updateQueueBar() {
+    const bar = $('#queueBatchBar');
+    if (bar) bar.innerHTML = queueBarInner();
+  }
+
+  async function refreshQueueView() {
+    const y = window.scrollY;
+    state.todoCacheKey = null;
+    await renderTodos();
+    window.scrollTo(0, y);
+  }
+
   /* ================= 组织架构 ================= */
 
   async function renderOrg() {
@@ -3928,12 +3943,10 @@
       </tr>`).join('');
 
     $('#view').innerHTML = `
-      <div class="doc">
-        ${docHead('STAFF DIRECTORY / 人员名录', ISSUE_NO)}
-        ${docTitleRow('人员名录', '部门与员工；助理识别人名的白名单', canAdmin ? `<div class="doc-title-actions">
+      <div class="page">
+        ${pageHead('人员名录', '部门与员工；助理识别人名的白名单', canAdmin ? `
           <button class="btn" data-act="add-dept">+ 新增部门</button>
-          <button class="btn primary" data-act="add-user">+ 新增员工</button>
-        </div>` : '')}
+          <button class="btn primary" data-act="add-user">+ 新增员工</button>` : '')}
         <div class="grid-2 org-grid">
           <div class="card">
             <div class="card-head"><h3>部门索引</h3><button class="btn sm ghost" data-act="filter-dept" data-dept="0">查看全部</button></div>
@@ -3945,7 +3958,6 @@
               : '<div class="empty">该部门暂无员工</div>'}
           </div>
         </div>
-        ${docFoot(5)}
       </div>`;
   }
 
@@ -3986,11 +3998,9 @@
       </div>`).join('');
 
     $('#view').innerHTML = `
-      <div class="doc">
-        ${docHead('CORRESPONDENCE / 往来函件', ISSUE_NO)}
-        ${docTitleRow('往来函件', '派发、逾期、纪要发布都会发站内信', `<button class="btn" data-act="read-all">全部标为已读</button>`)}
+      <div class="page">
+        ${pageHead('消息中心', '派发、逾期、纪要发布都会发站内信', '<button class="btn" data-act="read-all">全部标为已读</button>')}
         <div class="notice-list">${cards || '<div class="empty">暂无消息</div>'}</div>
-        ${docFoot(6)}
       </div>`;
 
     // 通知卡是 role=button，补齐键盘 Enter/Space 打开，避免只能鼠标点击
@@ -4029,7 +4039,7 @@
 
   const WRITE_ACTS = new Set([
     'meeting-status', 'publish-minutes', 'gen-ai', 'dispatch-todo', 'todo-status', 'scan-overdue',
-    'parse-file', 'delete-file', 'batch-delete-files'
+    'parse-file', 'delete-file', 'batch-delete-files', 'queue-dispatch', 'queue-batch', 'batch-confirm'
   ]);
 
   async function onViewClick(e) {
@@ -4166,6 +4176,52 @@
         case 'reassign-todo':
           await openReassignModal(id);
           break;
+        case 'queue-dispatch': {
+          const t = (state.todoRecords || []).find((x) => Number(x.id) === Number(id));
+          if (!t || !t.assigneeId) { toast('请先指派负责人', 'err'); break; }
+          await api('/api/todo/' + id + '/dispatch?operatorId=' + user.id, {
+            method: 'POST', body: { assigneeId: Number(t.assigneeId), dueTime: t.dueTime || null }
+          });
+          toast('已派发并通知：' + (t.assigneeName || ''));
+          state.queueSelected.delete(Number(id));
+          await refreshQueueView();
+          break;
+        }
+        case 'queue-batch': {
+          const forms = [];
+          state.queueSelected.forEach((tid) => {
+            const t = (state.todoRecords || []).find((x) => Number(x.id) === Number(tid));
+            if (t && t.assigneeId && confirmableDraft(t)) {
+              forms.push({ id: t.id, assigneeId: Number(t.assigneeId), dueTime: t.dueTime || null });
+            }
+          });
+          if (!forms.length) { toast('没有可派发的已选待办', 'err'); break; }
+          const r = await api('/api/todo/dispatch-batch?operatorId=' + user.id, { method: 'POST', body: forms });
+          toast('已确认派发 ' + r.count + ' 条，负责人已收到站内信');
+          state.queueSelected.clear();
+          await refreshQueueView();
+          break;
+        }
+        case 'queue-check':
+          if (el.checked) state.queueSelected.add(Number(id));
+          else state.queueSelected.delete(Number(id));
+          updateQueueBar();
+          break;
+        case 'queue-select-all': {
+          const drafts = (state.todoRecords || []).filter(confirmableDraft);
+          drafts.forEach((t) => {
+            if (el.checked) state.queueSelected.add(Number(t.id));
+            else state.queueSelected.delete(Number(t.id));
+          });
+          $$('#view .queue-row .queue-check').forEach((cb) => { cb.checked = el.checked; });
+          updateQueueBar();
+          break;
+        }
+        case 'queue-clear':
+          state.queueSelected.clear();
+          $$('#view .queue-row .queue-check').forEach((cb) => { cb.checked = false; });
+          updateQueueBar();
+          break;
         case 'todo-sort': {
           const field = el.dataset.field;
           if (state.todoSort.field === field) {
@@ -4205,6 +4261,7 @@
         case 'todo-tab':
           state.todoTab = el.dataset.tab;
           state.todoMeeting = null;
+          state.queueSelected.clear();
           await renderTodos();
           break;
         case 'todo-view':

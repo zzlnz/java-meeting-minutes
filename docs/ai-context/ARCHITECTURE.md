@@ -34,7 +34,7 @@
 │   │       ├── index.html              登录页
 │   │       ├── demo.html               一键演示登录
 │   │       ├── app.html                工作台壳
-│   │       ├── app.js                  全部页面逻辑（约 4512 行）
+│   │       ├── app.js                  全部页面逻辑（约 4569 行）
 │   │       ├── app.css                 全部样式（约 3180 行）
 │   │       └── todo-sort.js            待办排序纯函数（浏览器 + Node 共用）
 │   ├── src/test/java/                  15 个测试类、120 个用例
@@ -601,7 +601,7 @@ java -jar target/meeting-ai-0.0.1-SNAPSHOT.jar
 - 登录虽已写 Session/Cookie，但前端仍以 localStorage 为主；身份参数可伪造。
 - 会议/待办/用户/部门的部分读接口、搜索、统计缺少数据范围隔离。
 - AI 流水线只支持“转写文本 → 摘要/议题/决策/待办”，无说话人分离、无 RAG/向量检索、无缓存。
-- 前端全部逻辑集中在约 4512 行 `app.js`，无模块化；大改时容易引入全局状态耦合。
+- 前端全部逻辑集中在约 4569 行 `app.js`，无模块化；大改时容易引入全局状态耦合。
 - `meeting_minutes.topics/decisions` 用字符串存 JSON，查询/统计能力弱。
 - 集成测试依赖真实 MySQL，CI 化前需准备数据库环境。
 - 全局搜索用 SQL `LIKE`，无全文索引；数据量大时性能会下降。
