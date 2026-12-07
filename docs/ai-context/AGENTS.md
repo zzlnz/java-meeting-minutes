@@ -13,7 +13,7 @@
 - AI：`backend/src/main/java/com/zhanshuihua/meeting/ai/` + `backend/asr/transcribe.py`
 - 数据库：`meeting_ai`（13 张表，无物理外键）
 - 运行：`http://localhost:8080`；入口 `/index.html`（登录）、`/app.html`（工作台）、`/demo.html?account=`（演示切账号）
-- 当前分支 `main`，HEAD `c8cbcc8`（2026-12-06）；基线标签 `baseline-2026-12-05`（`0bf0226`）之后的改动已合入云端 LLM 与工作流 P0/P1 优化。工作区仍有答辩材料进行中的改动，不要回滚。
+- 当前分支 `main`，HEAD `ff55840`（2026-12-07）；基线标签 `baseline-2026-12-05`（`0bf0226`）之后的改动已合入云端 LLM 与工作流 P0/P1 优化。工作区仍有答辩材料进行中的改动，不要回滚。
 - 2026-12-07 检查：**8080 未监听**；启动用 `./start.sh`，状态用 `./start.sh status`，健康检查 `GET /api/health` 期望 `code=0`、`db=13`。
 - 演示源文件副本已就位：`backend/uploads/demo_audio1~3.mp3`、`demo_note1~2.md`（5 个）。
 

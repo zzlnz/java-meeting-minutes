@@ -74,7 +74,7 @@ demo_upload_files=5
 
 ## 6. 版本基线
 
-- 当前分支 `main`；HEAD `c8cbcc8`（2026-12-06 `docs: 微调成员分工总览`）。
+- 当前分支 `main`；HEAD `ff55840`（2026-12-07 `chore(docs): 答辩材料移出仓库…`）。
 - 基线标签 `baseline-2026-12-05`（`0bf0226`，171 个文件）；云端 LLM 与工作流 P0/P1 优化都在该基线之后合入。
 - 工作区状态（2026-12-07）：`docs/testing/`、`答辩材料/`、`会议智记-答辩演示HTML源文件/` 已出仓到仓库同级，仓内待提交删除（D-035 / D-036）；`start.sh` / `start.command` 在 Windows 上只剩权限位差异（`core.fileMode` 噪声，非内容改动）；`start.ps1` 与 `backend/asr/transcribe_faster.py` 属另一会话的未提交成果，**不要代为提交也不要回滚**；`docs/adr/`、`project-report/`、`项目方向.txt`（0 字节）未追踪。
 - **文档以工作区代码为准**；提交前先看 `git status` / `git diff --stat`。
