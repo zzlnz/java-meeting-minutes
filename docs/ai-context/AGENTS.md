@@ -1,20 +1,20 @@
 # Agent 开发规范（AGENTS）
 
 > **所有后续 Agent 开始工作前，先读本文件，再读 [FACTS.md](FACTS.md) / [PROJECT.md](PROJECT.md) / [ARCHITECTURE.md](ARCHITECTURE.md) / [PROGRESS.md](PROGRESS.md) / [DECISIONS.md](DECISIONS.md) / [TESTING.md](TESTING.md) / [DOC_SYNC.md](DOC_SYNC.md)。**
-> 当前快照：**2026-12-05**。代码是事实来源；文档是项目记忆；Git 是修改记录；测试是质量依据。
-> 当前规模：**115 个主源码 Java 文件、14 个测试类、118 个用例、13 张表、16 个 MVC 注解类（13 个业务 RestController + 1 页面 Controller + 2 全局 Advice）、64 个方法级映射**；前端 `app.js` 约 3975 行，静态版本 `?v=20261117e`。
+> 当前快照：**2026-12-07**。代码是事实来源；文档是项目记忆；Git 是修改记录；测试是质量依据。
+> 当前规模：**125 个主源码 Java 文件、15 个测试类、120 个用例、13 张表、18 个 MVC 注解类（15 个业务 RestController + 1 页面 Controller + 2 全局 Advice）、68 个方法级映射**；前端 `app.js` 约 4512 行，静态版本 `?v=20261205p7`。
 > 数字口径以 [FACTS.md](FACTS.md) 为准；改完必须跑 `bash docs/ai-context/check-doc-drift.sh`。
 
 ## 1. 项目基本盘
 
-- 根目录：`/Users/zhanshuihua/Desktop/javaee期末大作业`
+- 根目录：**仓库根**（`git rev-parse --show-toplevel`），本文档一律用相对仓库根的路径，不写某台机器上的绝对路径。
 - 后端：`backend/`（Spring Boot 3.3.5、Java 17、MyBatis-Plus 3.5.7、MySQL 8.4）
 - 前端：`backend/src/main/resources/static/`（原生 HTML/CSS/JS，无构建）
 - AI：`backend/src/main/java/com/zhanshuihua/meeting/ai/` + `backend/asr/transcribe.py`
 - 数据库：`meeting_ai`（13 张表，无物理外键）
 - 运行：`http://localhost:8080`；入口 `/index.html`（登录）、`/app.html`（工作台）、`/demo.html?account=`（演示切账号）
-- 当前分支 `main`，HEAD `0bf0226`（2026-12-05 基线提交，标签 `baseline-2026-12-05`）；工作区 clean，文档以工作区代码为准。
-- 2026-12-05 检查：**8080 未监听**；启动用 `./start.sh`，状态用 `./start.sh status`，健康检查 `GET /api/health` 期望 `code=0`、`db=13`。
+- 当前分支 `main`，HEAD `c8cbcc8`（2026-12-06）；基线标签 `baseline-2026-12-05`（`0bf0226`）之后的改动已合入云端 LLM 与工作流 P0/P1 优化。工作区仍有答辩材料进行中的改动，不要回滚。
+- 2026-12-07 检查：**8080 未监听**；启动用 `./start.sh`，状态用 `./start.sh status`，健康检查 `GET /api/health` 期望 `code=0`、`db=13`。
 - 演示源文件副本已就位：`backend/uploads/demo_audio1~3.mp3`、`demo_note1~2.md`（5 个）。
 
 ## 2. 修改前必须做的事
@@ -38,6 +38,7 @@
 8. **手动待办重存只清理同版本 `MANUAL+DRAFT`**；已派发/已完成不能被覆盖。
 9. **通知幂等**：`user_id + type + biz_id` 只发一次；不要为了“再提醒”随意删掉幂等。
 10. **数据库无外键**：删除顺序自己维护；不要假设级联。
+11. **AI 引擎设置：API Key 只写不读，仅 ADMIN 可改**：`AiLlmSettingsService.assertAdmin` 校验角色；接口只返回掩码，明文只落本机 `~/.meeting-ai/llm-config.json`（POSIX 下 600）。不要把 Key 回显给前端、写进日志/文档，或放开给非 ADMIN 用户修改。
 
 ## 4. 代码风格与目录约定
 
@@ -58,7 +59,7 @@
 
 ### 4.2 前端
 
-- 单文件 `app.js` 是 IIFE（约 3975 行），新增页面逻辑沿用现有函数/`state` 模式；不要在文件外 new 全局变量。
+- 单文件 `app.js` 是 IIFE（约 4512 行），新增页面逻辑沿用现有函数/`state` 模式；不要在文件外 new 全局变量。
 - 所有用户输入插入 HTML 前必须 `esc()`；不要直接拼 `innerHTML`。
 - 请求统一走 `api(path, opts)`；不要另写 fetch 绕过错误处理。
 - 时间输入默认值用 `localDateTimeValue()`；**禁止** `toISOString().slice(0,16)`（UTC 偏移 bug）。
@@ -90,9 +91,9 @@
 
 ## 6. 测试要求
 
-当前 **14 个测试类、118 个用例**：105 个单元（12 类）+ 13 个集成（2 类，真实 MySQL）。任何改动至少完成：
+当前 **15 个测试类、120 个用例**：107 个单元（13 类）+ 13 个集成（2 类，真实 MySQL）。任何改动至少完成：
 
-1. `cd backend && mvn -B test` 全部通过（期望 118/118；集成测试需要本地 `meeting_ai` 与 `application-local.yml`）；
+1. `cd backend && mvn -B test` 全部通过（期望 120/120；集成测试需要本地 `meeting_ai` 与 `application-local.yml`）；
 2. `mvn -B -DskipTests package` 成功（或说明为何不能构建）；
 3. `node --check backend/src/main/resources/static/app.js`（改前端时，另加 `todo-sort.js`）；
 4. 启动服务后 `GET /api/health` 返回 `code=0`、`db=13`；
@@ -190,6 +191,7 @@ bash docs/ai-context/check-doc-drift.sh
 | 摘要 AI 识别 | `minutes/service/MinutesSummaryAiService.java`、`ai/pipeline/PromptTemplates.java`、`static/app.js #aiExtract` |
 | 待办派发/改派/状态 | `todo/service/TodoService.java`、`todo/controller/TodoController.java`、`static/app.js todoActions/openDispatchModal` |
 | AI 任务/转写/抽取/批量 | `ai/service/AiTaskRunner.java`、`ai/pipeline/*`、`ai/asr/*`、`ai/llm/LlmClient.java` |
+| AI 引擎设置（本地/云端切换） | `ai/service/AiLlmSettingsService.java`、`ai/llm/RuntimeLlmClient.java`、`ai/controller/AiSettingsController.java`、`static/app.js` AI 设置面板 |
 | 会议文件/预览/批量生成 | `file/service/FileService.java`、`file/controller/FileController.java`、`static/app.js renderFilesCard/previewFile` |
 | 全局检索 | `search/SearchService.java`、`static/app.js openSearchPalette` |
 | 会议统计 | `statistics/controller/StatisticsController.java`、`statistics/mapper/StatisticsMapper.java` |

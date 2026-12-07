@@ -400,7 +400,7 @@ mysql -umeeting -p meeting_ai < db/demo_dataset.sql
 ## 10. 质量与文档
 
 - 测试：15 个测试类、120 个用例（107 单元 + 13 集成）；2026-12-05 `mvn test` 120/120。接口黑盒 114、Web 组件 14、UI 21/22（Firefox 1 项环境阻塞）、性能 5/5。
-- 测试入口：`docs/testing/测试报告.md`、`docs/testing/测试用例.md`、`docs/testing/evidence/`。
+- 测试入口：`../JAVA会议纪要-归档/docs/testing/测试报告.md`、`../JAVA会议纪要-归档/docs/testing/测试用例.md`、`../JAVA会议纪要-归档/docs/testing/evidence/`。
 - 数字基准：`docs/ai-context/FACTS.md`；文档同步映射：`docs/ai-context/DOC_SYNC.md`。
 - 改完代码/文档后执行：
 

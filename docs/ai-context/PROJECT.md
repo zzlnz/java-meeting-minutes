@@ -1,7 +1,7 @@
 # 项目概览（PROJECT）
 
-> 快照日期：**2026-12-03**
-> 项目根目录：`/Users/zhanshuihua/Desktop/javaee期末大作业`
+> 快照日期：**2026-12-07**
+> 项目根目录：**仓库根**（`git rev-parse --show-toplevel`）；本目录所有文档只用相对仓库根的路径，不写某台机器上的绝对路径。
 > 本文件只回答“这个项目是什么、现在做到哪、核心链路怎么跑”。代码级细节见 [ARCHITECTURE.md](ARCHITECTURE.md)，数字口径见 [FACTS.md](FACTS.md)。
 
 ## 1. 项目名称与目标
@@ -81,7 +81,7 @@
 | 会话 | HttpSession + HttpOnly Cookie（演示用），前端仍主要用 localStorage | `AuthController`、`app.js` |
 | 前端 | 原生 HTML/CSS/JavaScript，单页应用，无 Vue/React/Element Plus、无构建步骤 | `backend/src/main/resources/static/` |
 | ASR | 本地 `mlx-whisper`，模型 `mlx-community/whisper-large-v3-turbo` | `application.yml`、`asr/transcribe.py` |
-| LLM | 本地 Ollama `qwen3.5:9b`，`format=json`、`temperature=0.1`、`num_ctx=16384` | `application.yml`、`LlmClient` |
+| LLM | 默认本地 Ollama `qwen3.5:9b`，`format=json`、`temperature=0.1`、`num_ctx=16384`；可切任意 OpenAI 兼容云端端点，ADMIN 在前端保存后即时生效 | `application.yml`、`AiProperties`、`RuntimeLlmClient`、`AiLlmSettingsService` |
 | 异步 | Spring `@Async` 线程池 + `ai_task` 状态机 + 前端 2 秒轮询 | `AsyncConfig`、`app.js` |
 | 定时 | Spring `@Scheduled` 每天 09:00 扫描逾期待办；每 5 分钟回收超时 AI 任务 | `TodoScheduler`、`AiTaskScheduler` |
 | 检索 | `JdbcTemplate` + SQL `LIKE`（会议/纪要/待办/文件），无全文索引 | `search/SearchService` |
@@ -105,9 +105,9 @@
 
 测试与证据：
 
-- **14 个测试类、118 个用例**（105 单元 + 13 集成）；2026-12-02 `mvn test` 118/118。
+- **15 个测试类、120 个用例**（107 单元 + 13 集成）；2026-12-05 `mvn test` 120/120（macOS）。换机复核见 [TESTING.md](TESTING.md) §4。
 - 接口黑盒 114 项、Web 组件 14 项、UI 22 项（21 通过 + 1 Firefox 环境阻塞）、性能 5 场景。
-- 详见 [TESTING.md](TESTING.md) 与 `docs/testing/测试报告.md`。
+- 详见 [TESTING.md](TESTING.md) 与 `../JAVA会议纪要-归档/docs/testing/测试报告.md`。
 
 尚未具备的工程能力：
 

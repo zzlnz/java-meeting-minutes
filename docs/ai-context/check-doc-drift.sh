@@ -77,7 +77,7 @@ fi
 
 echo
 echo "== 3. 过期表述扫描 =="
-STALE_RE='84 个用例|9 个测试类|11 张表|没有 `backend/src/test`|没有 backend/src/test|1719 行|摘要截 300 字|OrgController|OrgService|CANCELLED 允许负责人本人或 ADMIN / MANAGER|dd135e6|任意登录用户|工作区有大量未提交|16 个 Controller'
+STALE_RE='84 个用例|9 个测试类|11 张表|没有 `backend/src/test`|没有 backend/src/test|1719 行|摘要截 300 字|OrgController|OrgService|CANCELLED 允许负责人本人或 ADMIN / MANAGER|dd135e6|任意登录用户|工作区有大量未提交|115 个主源码|14 个测试类|118 个用例|16 个 MVC 注解类|64 个方法级映射|约 3975 行|16 个 Controller'
 if hits=$(grep -rnE \
   --exclude='DOC_SYNC.md' \
   --exclude='check-doc-drift.sh' \
@@ -92,6 +92,24 @@ if hits=$(grep -rnE \
   fail=$((fail + hit_count))
 else
   echo "PASS  未发现已知过期表述"
+  pass=$((pass + 1))
+fi
+
+echo
+echo "== 4. 机器绝对路径扫描 =="
+# 上下文文档与交接文档必须用相对仓库根的路径，否则换机即失效。
+# 历史测试文档与证据已于 2026-12-07 移至仓库同级 ../JAVA会议纪要-归档/（D-035），不在扫描范围。
+PATH_RE='/Users/[^ ]|C:\\Users\\|/home/[^ ]'
+if path_hits=$(grep -rnE \
+  --exclude='DOC_SYNC.md' \
+  --exclude='check-doc-drift.sh' \
+  "$PATH_RE" docs/ai-context README.md 项目进度说明.md 2>/dev/null); then
+  echo "$path_hits"
+  path_count=$(printf '%s\n' "$path_hits" | wc -l | tr -d ' ')
+  echo "FAIL  发现 $path_count 处单机绝对路径（上下文文档应改用相对仓库根）"
+  fail=$((fail + path_count))
+else
+  echo "PASS  上下文文档未出现单机绝对路径"
   pass=$((pass + 1))
 fi
 

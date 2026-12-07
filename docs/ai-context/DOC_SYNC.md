@@ -53,10 +53,12 @@ git diff --stat
 
 ## 4. 检查脚本做了什么
 
-`check-doc-drift.sh` 做两类检查：
+`check-doc-drift.sh` 做四类检查：
 
 1. **数字比对**：按 `FACTS.md` 的 `FACTS:CHECK` 区块，重新计算 Java 文件数、测试类/用例数、表数、Controller 数、方法映射数、静态版本、演示文件数；不一致直接 FAIL。
-2. **过期表述扫描**：在核心文档里搜索已知会误导人的旧结论（如“84 个用例”“11 张表”“没有测试源码”“OrgController”等），命中即 FAIL，并打印文件与行号。
+2. **静态版本一致性**：`app.html` / `demo.html` / `index.html` 三处 `?v=` 必须相同。
+3. **过期表述扫描**：在核心文档里搜索已知会误导人的旧结论（如“84 个用例”“11 张表”“没有测试源码”“OrgController”“16 个 Controller”等），命中即 FAIL，并打印文件与行号。
+4. **机器绝对路径**：`docs/ai-context/`、`README.md`、`项目进度说明.md` 里不允许出现 `/Users/...`、`C:\Users\...` 这类单机路径（历史证据已随 D-035 移至仓库同级 `../JAVA会议纪要-归档/`，不在扫描范围）。
 
 它不是万能 lint：语义错误（比如权限描述写反）仍需人判断；但能挡住最常见的“数字/结构漂移”。
 
@@ -79,10 +81,13 @@ chmod +x .git/hooks/pre-commit
 
 | 案例 | 教训 |
 |---|---|
-| 文档写“9 个测试类/84 用例”，代码已 14/118 | 测试数量必须由脚本算，不靠记忆 |
+| 文档写“9 个测试类/84 用例”，代码已 15/120 | 测试数量必须由脚本算，不靠记忆 |
 | 文档写“11 张表”，实际 13 张 | 加表必须同步 `FACTS.md` 与数据模型 |
 | 文档写“没有 `backend/src/test`”，实际已有集成测试 | 删除旧结论要彻底，不要只追加 |
 | 文档写“AI 摘要截 300 字”，代码已统一 2000 | 决策变更要改 `DECISIONS.md` 原条目状态 |
 | 文档写“无 Session”，实际已有 Session/Cookie + 拦截器 | 权限语义变化要同时改 ARCHITECTURE/PROJECT |
 | 文档写 `OrgController/OrgService`，代码是 `Dept/User` | 类名以源码为准，图也要跟着改 |
 | 文档写“CANCELLED 允许 MANAGER”，代码不允许 | 权限矩阵必须从 Service 校验反推 |
+| 文档写“115 主源码/16 控制器/64 映射”，云端 LLM 合入后已 125/18/68 | 加接口连带改 `ARCHITECTURE.md` API 清单，不能只改 FACTS |
+| 六份上下文写根目录 `/Users/<someone>/Desktop/...` | 文档一律用**相对仓库根**的路径；绝对路径换机即失效，`check-doc-drift.sh` 第 4 节会拦 |
+| 文档写 `app.js` 约 3975 行，实际 4512 | 行数这类“软数字”也要跟着前端改动一起核，或改成引用 FACTS |

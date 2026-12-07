@@ -1,13 +1,13 @@
 # 系统架构（ARCHITECTURE）
 
-> 快照日期：**2026-12-05**
+> 快照日期：**2026-12-07**
 > 事实来源：当前工作区源码、`db/schema.sql`、当前 `meeting_ai` 数据库。
 > 与旧文档冲突时，以本文件所列代码路径与实际表结构为准；数字口径见 [FACTS.md](FACTS.md)。
 
 ## 1. 目录结构
 
 ```text
-javaee期末大作业/
+<仓库根>/
 ├── backend/
 │   ├── pom.xml                         Spring Boot 3.3.5 / Java 17 / MyBatis-Plus 3.5.7
 │   ├── asr/transcribe.py               mlx-whisper 转写脚本
@@ -20,7 +20,7 @@ javaee期末大作业/
 │   │   ├── minutes/                    纪要、版本、手动待办、摘要 AI 识别
 │   │   ├── todo/                       待办、派发/改派/状态、逾期扫描
 │   │   ├── notify/                     站内信
-│   │   ├── ai/                         AI 任务、流水线、LLM/ASR 适配、追踪
+│   │   ├── ai/                         AI 任务、流水线、LLM 双后端（Ollama/云端）与运行时设置、ASR 适配、追踪
 │   │   ├── search/                     跨会议检索（JdbcTemplate）
 │   │   ├── statistics/                 会议统计（Web 组件演示）
 │   │   ├── common/                     Result/PageResult/BizException/审计/分页/异步
@@ -34,10 +34,10 @@ javaee期末大作业/
 │   │       ├── index.html              登录页
 │   │       ├── demo.html               一键演示登录
 │   │       ├── app.html                工作台壳
-│   │       ├── app.js                  全部页面逻辑（约 3975 行）
-│   │       ├── app.css                 全部样式（约 2988 行）
+│   │       ├── app.js                  全部页面逻辑（约 4512 行）
+│   │       ├── app.css                 全部样式（约 3180 行）
 │   │       └── todo-sort.js            待办排序纯函数（浏览器 + Node 共用）
-│   ├── src/test/java/                  14 个测试类、118 个用例
+│   ├── src/test/java/                  15 个测试类、120 个用例
 │   ├── target/                         构建产物（不提交）
 │   └── uploads/                        运行期上传文件（不提交；含 5 个演示副本）
 ├── db/
@@ -55,7 +55,7 @@ javaee期末大作业/
 └── 项目进度说明.md                     2026-12-03 交接全貌
 ```
 
-> 不再逐文件维护 100+ 类清单（容易漂移）。需要时执行：
+> 不再逐文件维护 120+ 类清单（容易漂移）。需要时执行：
 > `find backend/src/main/java -name '*.java' | sort`；当前数量以 [FACTS.md](FACTS.md) 为准。
 
 ### 1.1 包与关键类
@@ -69,7 +69,7 @@ javaee期末大作业/
 | `minutes` | `MinutesController`、`MinutesService`、`MinutesSummaryAiService` | 纪要版本、发布、手动待办、摘要 AI |
 | `todo` | `TodoController`、`TodoService`、`TodoScheduler` | 派发/改派/执行、逾期扫描 |
 | `notify` | `NotifyController`、`NotifyService` | 站内信、幂等 |
-| `ai` | `AiTaskController`、`AiTaskService`、`AiTaskRunner`、`MinutesPipeline`、`LlmClient`、`WhisperTranscribeService` | 异步任务、转写、切块、抽取、归并、归一化 |
+| `ai` | `AiTaskController`、`AiSettingsController`、`AiStatusController`、`AiTaskService`、`AiTaskRunner`、`MinutesPipeline`、`LlmClient`（`RuntimeLlmClient` → `OllamaLlmClient` / `OpenAiCompatLlmClient`）、`AiLlmSettingsService`、`WhisperTranscribeService` | 异步任务、转写、切块、抽取、归并、归一化；本地/云端 LLM 运行时切换 |
 | `search` | `SearchController`、`SearchService` | 会议/纪要/待办/文件 LIKE 检索 |
 | `statistics` | `StatisticsController`、`StatisticsMapper` | 按状态/日期统计；`@DateTimeFormat`、`@ModelAttribute`、枚举 Converter 演示 |
 | `common` | `Result`、`PageResult`、`BizException`、`GlobalExceptionHandler`、`AuditService`、`AsyncConfig`、`MybatisPlusConfig`、`GlobalBindingConfig`、`MeetingStatusConverter` | 统一返回、异常、审计、线程池、绑定/转换 |
@@ -133,7 +133,7 @@ flowchart LR
 |---|---|---|
 | `static/index.html` | 账号/密码登录 | 登录成功写 `localStorage.meetingUser`，跳 `/app.html` |
 | `static/demo.html` | 演示模式 | `?account=<演示账号>` 可直接登录 |
-| `static/app.html` | 工作台壳 | 左侧导航：工作台 / 会议管理 / 待办中心 / 组织架构 / 消息中心；`?v=20261117e` |
+| `static/app.html` | 工作台壳 | 左侧导航：工作台 / 会议管理 / 待办中心 / 组织架构 / 消息中心；`?v=20261205p7` |
 | `static/app.js` | 全部页面逻辑 | IIFE；无模块化、无构建工具 |
 | `static/app.css` | 全部样式 | 会议纪要纸风格、响应式、便签墙 |
 | `static/todo-sort.js` | 待办排序纯函数 | 浏览器 + Node 单元测试共用 |
@@ -242,7 +242,7 @@ erDiagram
 ## 6. API 清单
 
 > 统一前缀 `/api`；除特别说明外，返回 `Result<T>`。
-> 当前 16 个 MVC 注解类（13 个业务 RestController + 1 个页面 Controller + 2 个全局 Advice）、64 个方法级映射（不含类级 `@RequestMapping`、原生 Servlet、页面跳转）。
+> 当前 18 个 MVC 注解类（15 个业务 RestController + 1 个页面 Controller + 2 个全局 Advice）、68 个方法级映射（不含类级 `@RequestMapping`、原生 Servlet、页面跳转）。
 > 身份参数不是服务端认证，详见第 8 节。
 
 ### 6.1 认证与健康
@@ -338,7 +338,7 @@ erDiagram
 | `GET` | `/api/statistics/meeting-status?startDate=&endDate=&status=` | 按状态/日期统计会议 |
 | `GET` | `/api/statistics/meeting-status/form` | `@ModelAttribute` 绑定版本 |
 
-### 6.8 AI 任务
+### 6.8 AI 任务与引擎设置
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -347,6 +347,10 @@ erDiagram
 | `GET` | `/api/ai/task/running` | 所有执行中的任务（含会议标题） |
 | `GET` | `/api/ai/task/{taskNo}` | 轮询状态/进度/错误/耗时 |
 | `POST` | `/api/ai/task/{taskNo}/retry?operatorId=` | 只有 `FAILED` 可重试；批量任务重置文件明细 |
+| `GET` | `/api/ai/status` | 当前 AI 开关、`provider`（`ollama`/`cloud`）、生效模型名、是否已配 Key、ASR provider/模型 |
+| `GET` | `/api/ai/settings` | 本地 + 云端两套配置；`apiKey` 只返回 `apiKeyMasked` 与 `apiKeyConfigured`，不回显明文 |
+| `PUT` | `/api/ai/settings?operatorId=` | 保存并即时生效（无需重启）；**仅 ADMIN**，否则 403；`clearApiKey=true` 可清空 Key |
+| `POST` | `/api/ai/settings/test?operatorId=` | 用表单里未保存的配置真实调用一次模型，返回连通性、耗时、token 数与样例；**仅 ADMIN**；失败也返回 `code=0`，由前端显示红色提示 |
 
 `ai_task.status`：`QUEUED → TRANSCRIBING → SEGMENTING → EXTRACTING → MERGING → NORMALIZING → SUCCESS`；批量任务额外支持 `PARTIAL_SUCCESS`；任一步异常 → `FAILED`。
 
@@ -598,7 +602,7 @@ java -jar target/meeting-ai-0.0.1-SNAPSHOT.jar
 - 登录虽已写 Session/Cookie，但前端仍以 localStorage 为主；身份参数可伪造。
 - 会议/待办/用户/部门的部分读接口、搜索、统计缺少数据范围隔离。
 - AI 流水线只支持“转写文本 → 摘要/议题/决策/待办”，无说话人分离、无 RAG/向量检索、无缓存。
-- 前端全部逻辑集中在约 3975 行 `app.js`，无模块化；大改时容易引入全局状态耦合。
+- 前端全部逻辑集中在约 4512 行 `app.js`，无模块化；大改时容易引入全局状态耦合。
 - `meeting_minutes.topics/decisions` 用字符串存 JSON，查询/统计能力弱。
 - 集成测试依赖真实 MySQL，CI 化前需准备数据库环境。
 - 全局搜索用 SQL `LIKE`，无全文索引；数据量大时性能会下降。

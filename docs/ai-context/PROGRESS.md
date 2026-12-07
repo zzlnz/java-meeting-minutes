@@ -1,6 +1,6 @@
 # 开发进度（PROGRESS）
 
-> 快照时间：**2026-12-05（Asia/Shanghai）**
+> 快照时间：**2026-12-07（Asia/Shanghai）**
 > 状态口径：**已实现且验证 / 已实现未复验 / 计划中 / 未实现** 四类严格区分。
 > 本文件是项目记忆，不是承诺；任何“通过”都必须有命令、接口响应、数据库行或页面点测作为依据。
 > 数字口径见 [FACTS.md](FACTS.md)；文档同步规则见 [DOC_SYNC.md](DOC_SYNC.md)。
@@ -11,17 +11,18 @@
 |---|---|---|
 | 业务主链 | 已实现，已验证 | 建会 → 开始/结束 → 纪要 → 待办 → 派发 → 接单/完成 → 通知/审计 |
 | 手动纪要 | 已实现，已验证 | 摘要/议题/决策/待办四块；草稿/发布；版本 |
-| AI 纪要 | 已实现，已验证 | 本地 whisper + Ollama；只产草稿，人工发布/派发 |
+| AI 纪要 | 已实现，已验证 | 本地 whisper + Ollama/云端；只产草稿，人工发布/派发 |
+| AI 引擎设置（本地 ↔ 云端） | 已实现，已验证（桩服务） | ADMIN 前端保存即切换、无需重启；Key 只回显掩码；云端回归用本地 OpenAI 兼容桩，见 `docs/工作流优化计划.md` §9 |
 | 摘要 AI 识别 | 已实现，已验证 | 手写摘要 → AI 填议题/决策/待办；不落库 |
 | 待办派发 | 已实现，已验证 | 草稿/已派发分离、批量、改派、接单/开始/完成、便签拖拽 |
 | 会议文件 | 已实现，已验证 | 多文件上传、标签、Range 预览、逐文件解析、批量生成 |
 | 网页录音 | 已实现，已验证 | 浏览器录音 → 上传 → 结束会议后一键整理 |
 | 全局检索 | 已实现，已验证 | 会议/纪要/待办/文件四类；无数据范围过滤 |
 | 会议统计 | 已实现，接口验证 | 仅后端接口，无前端页面；课程 Web 组件演示 |
-| 自动化测试 | **已实现** | 14 个测试类、118 个用例；2026-12-02 `mvn test` 118/118 |
-| Git 版本管理 | 已建立 | `main` 分支；HEAD `0bf0226`（2026-12-05 基线）；工作区 clean；标签 `baseline-2026-12-05` |
-| 当前服务 | **未运行** | 2026-12-05 检查 8080 未监听；用 `./start.sh` 启动 |
-| 文档 | **本次已同步** | FACTS + DOC_SYNC + 六份上下文按代码重写；检查脚本 PASS |
+| 自动化测试 | **已实现** | 15 个测试类、120 个用例（107 单元 + 13 集成）；2026-12-05 `mvn test` 120/120 |
+| Git 版本管理 | 已建立 | `main` 分支；HEAD `c8cbcc8`（2026-12-06）；基线标签 `baseline-2026-12-05`（`0bf0226`）；工作区有答辩材料进行中改动 |
+| 当前服务 | **未运行** | 2026-12-07 检查 8080 未监听；用 `./start.sh` 启动 |
+| 文档 | **本次已同步** | FACTS + 六份上下文 + 数字镜像文档对齐云端 LLM 后的 125/15/120/18/68；根路径改为相对仓库根 |
 
 结论：**课程范围（功能 + 测试 + 文档 + 演示）已完成，处于答辩前冻结期；生产化增强（鉴权、数据范围、CI）未开始。** 不能表述为“生产可交付”。
 
@@ -137,13 +138,13 @@
 
 | 项 | 结果 | 证据 |
 |---|---|---|
-| 单元测试 | 105/105 | `docs/testing/evidence/unit-test-summary.txt` |
-| 集成测试 | 13/13（真实容器 + 真实 MySQL） | `FullChainIntegrationTest` 9、`WebComponentsServerTest` 4 |
-| 全量测试 | 118/118（2026-12-02） | `项目进度说明.md` §2.2 |
-| 接口黑盒 | 114/114 | `docs/testing/evidence/api-test-summary.json` |
-| Web 组件 | 14/14 | `docs/testing/evidence/verify-fixes.log` |
-| UI/兼容 | 21/22（Firefox 1 项环境阻塞） | `docs/testing/evidence/ui-test-summary.json` |
-| 性能 | 5/5 达标 | `docs/testing/evidence/perf-summary.json` |
+| 单元测试 | 107/107（13 类） | 2026-12-05 全量；`../JAVA会议纪要-归档/docs/testing/evidence/unit-test-summary.txt` 是旧的 12 类/105 快照 |
+| 集成测试 | 13/13（真实容器 + 真实 MySQL） | `FullChainIntegrationTest` 9、`WebComponentsServerTest` 4；2026-12-07 Windows 复核机因本地 MySQL 授权失败未复跑，见 `TESTING.md` §4 |
+| 全量测试 | 120/120（2026-12-05） | `README.md` §10、`docs/工作流优化计划.md` §9 |
+| 接口黑盒 | 114/114 | `../JAVA会议纪要-归档/docs/testing/evidence/api-test-summary.json` |
+| Web 组件 | 14/14 | `../JAVA会议纪要-归档/docs/testing/evidence/verify-fixes.log` |
+| UI/兼容 | 21/22（Firefox 1 项环境阻塞） | `../JAVA会议纪要-归档/docs/testing/evidence/ui-test-summary.json` |
+| 性能 | 5/5 达标 | `../JAVA会议纪要-归档/docs/testing/evidence/perf-summary.json` |
 | 实验报告 | 70 页 docx/pdf | `答辩材料/07-JavaEE期末大作业实验报告.*` |
 | 使用说明书 | docx | `答辩材料/06-软件使用说明书.docx` |
 | 答辩演示 | 17 页 HTML + PDF | `会议智记-答辩演示HTML源文件/` |
@@ -156,6 +157,7 @@
 - 手动纪要的“保存草稿 / 保存并发布 / 新版本”完整链路：历史 UI 点测通过。
 - 摘要 AI 识别的替换确认、空结果提示：历史 UI 点测通过。
 - AI 流水线的失败重试、Ollama 不可用降级：历史设计验证；最近未复跑降级场景。
+- AI 引擎切云端后的**真实供应商**连通：只用本地 OpenAI 兼容桩服务验证过协议与降级（关掉 `response_format`），未用真实厂商 Key 跑完整纪要链。
 - 待办批量确认、改派通知、逾期扫描：历史 UI/API 点测；当前库有相应状态。
 - Firefox 兼容：自动化环境无 Firefox，唯一阻塞项。
 
@@ -164,7 +166,7 @@
 | 项 | 优先级 | 说明 |
 |---|---|---|
 | 报告重建工具链迁入仓库 | P0 | `/tmp/report_work/` 易失；迁到 `tools/report/` 并改绝对路径 |
-| 承接后环境回归 | P0 | `./start.sh status` → `mvn test` 118/118 → 演示库计数核对 |
+| 承接后环境回归 | P0 | `./start.sh status` → `mvn test` 120/120 → 演示库计数核对；本机需先配好 `meeting` 数据库账号 |
 | 生产级认证/授权 | P1 | Spring Security + JWT/Session，替换演示级身份 |
 | 部门数据范围隔离 | P1 | 经理“本人/本部门/下级部门”过滤 |
 | 集成测试 CI 化 | P1 | 本地脚本或 GitHub Actions + 演示库零污染断言 |
@@ -250,6 +252,12 @@
 
 ## 7. 最近完成的工作（按时间倒序）
 
+**2026-12-07 历史测试资料出仓与迁移残留清理（本次）**：为防后续 Agent 读到过期口径，`docs/testing/` 整体（4 份 md + 29 evidence + 15 screenshots + 7 scripts）与 `docs/本轮优化测试报告.md`、`docs/自动化测试执行报告-20261114.md`、`docs/产品操作逻辑诊断与重构方案.md`、`.trae/documents/`、`.workbuddy-ai/` 移至仓库同级 `../JAVA会议纪要-归档/`（保留原相对结构，可整体回迁）；仓内新增指针 `docs/testing/README.md`，不含历史数字。`基线报告.md` 与 `AI评测报告.md` 留在仓内，因 D-0xx 与 `docs/README.md` §1 直接引用它们作证据。所有指向 `docs/testing/**` 的现行文档路径改为归档位置；删除 3 个 macOS `.DS_Store`；`start.sh` / `start.command` 恢复可执行位（换机时被降为 644）。决策记为 D-034（答辩前先建可讲述性，不做结构性重构）与 D-035（出仓），另见仓库根 `CONTEXT.md` 术语表。**已知遗留**：`答辩材料/README.md` 两条 `../docs/testing/*.md` 链接现指向仓库外，按用户要求本轮不改答辩材料；测试脚本出仓后 `ROOT` 解析失效，重跑前需修正。
+
+**2026-12-07 文档漂移修正**：`check-doc-drift.sh` 报 6 处 FAIL，根因是基线标签之后合入的云端 LLM 功能没有同步上下文。FACTS 基准改为 125 主源码 / 15 测试类 / 120 用例 / 18 MVC 类 / 68 方法级映射 / `?v=20261205p7`；六份上下文与 `docs/项目速览.md`、`docs/team/01-团队协作规范.md` 的数字镜像同步；`ARCHITECTURE.md` 补 4 个 `/api/ai/settings`、`/api/ai/status` 接口与 LLM 双后端；`DECISIONS.md` 新增 D-033；六份文档的根目录由 macOS 绝对路径改为**相对仓库根**；`app.js` 行数由 3975 更正为 4512。换机复核：Windows 机 `mvn -B test` 单元 107 全绿，13 个集成用例因本地 MySQL `meeting` 账号 `Access denied` 未跑通（环境未就绪，非回归）。
+
+**2026-12-05/06 云端 LLM 备选与答辩材料**（`cc9d57e`、`459833b`、`a882037`、`771dc32`）：`LlmClient` 拆成接口，新增 `OllamaLlmClient` / `OpenAiCompatLlmClient` / `RuntimeLlmClient`；配置存本机 `~/.meeting-ai/llm-config.json`，ADMIN 前端保存后即时生效、无需重启；新增 `AiSettingsController`（settings 读/存/连通性测试）与 `AiStatusController`；前端状态栏与会议详情显示“本地/云端 + 模型名”；静态版本 `20261117e → 20261205p7`；测试增至 15 类/120 用例。云端回归用本地 OpenAI 兼容桩服务，见 `docs/工作流优化计划.md` §9。
+
 **2026-12-05 目录整理**：根目录可见条目从 29 降到 16；132MB 项目归档移到 `~/Desktop/归档/`；`design-templates/` 与选题 PDF 归入 `docs/`；新增 `docs/README.md` 索引；清理 `.DS_Store`、`backend/nohup.out`、`.run/`、`.screenshots/`；答辩材料、答辩 HTML 与根目录 5 个演示源文件按课程/冻结要求保持原位。
 
 **2026-12-05 基线固化与文档漂移修正**：提交 `0bf0226`（标签 `baseline-2026-12-05`，171 个文件）固化答辩前完整状态，工作区 clean；统一“待办确认派发=创建人/ADMIN”口径（README、AI 评测报告、架构文档）；修正手动纪要 `createdBy` 落库说明、AI 纪要 `1L` 已知限制、搜索“任意访问者（GET 无登录拦截）”口径与控制器计数口径；FACTS 补参会人 25 行，并注明 `information_schema.table_rows` 的 31 是 InnoDB 估算值、不能当事实。
@@ -273,7 +281,7 @@
 ### P0：承接后先做
 
 1. 环境回归：`./start.sh status`（未启动则 `./start.sh`）；`curl /api/health` 期望 `db=13`。
-2. 全量测试：`cd backend && mvn -B test`，期望 118/118。
+2. 全量测试：`cd backend && mvn -B test`，期望 120/120（换机先确认 `meeting` 账号可连 `meeting_ai`）。
 3. 演示库核对：`db/demo_dataset.sql` 标准计数；确认 `backend/uploads/demo_*` 5 个文件存在。
 4. 报告工具链迁移：`/tmp/report_work/` → 仓库 `tools/report/`，改绝对路径。
 
@@ -293,7 +301,7 @@
 
 - **业务功能**：演示主链完整，手动与 AI 两条路径都有；可支撑答辩第一、二幕。
 - **AI 能力**：3 段共约 18.3 分钟音频可转写、5 场演示数据可追溯；未建立独立人工标注集，不能宣称真实会议准确率。
-- **工程质量**：14 个测试类/118 用例、接口/UI/性能证据齐全；权限仍为演示级。
+- **工程质量**：15 个测试类/120 用例、接口/UI/性能证据齐全；权限仍为演示级。
 - **当前可演示性**：代码与演示资源就绪，但 8080 未启动；答辩前先 `./start.sh` 并做最小回归。
 
 后续任何 Agent 不得把“已实现”自动写成“已验证通过”；验证结果只写进 [TESTING.md](TESTING.md)，进度只写进本文件，数字只写进 [FACTS.md](FACTS.md)。

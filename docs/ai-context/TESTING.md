@@ -1,24 +1,25 @@
 # 测试文档（TESTING）
 
-> 快照日期：**2026-12-05**
+> 快照日期：**2026-12-07**
 > 原则：**只记录实际执行过的结果；未执行、无法执行、仅代码推断的，分别标注，绝不写成“通过”。**
-> 数字口径见 [FACTS.md](FACTS.md)；完整的 142 条用例与历史证据见 `docs/testing/测试用例.md`、`docs/testing/测试报告.md`、`docs/testing/evidence/`。
+> 数字口径见 [FACTS.md](FACTS.md)；完整的 142 条用例与历史证据在 `../JAVA会议纪要-归档/docs/testing/`（相对仓库根的上一级，2026-12-07 出仓，见 DECISIONS.md D-035），不再随仓库分发。
+> 本文件是**当前验证结果的唯一来源**；归档里的数字是各自记录当天的实测值，不得作为现状引用。
 
 ## 1. 测试环境
 
 | 项 | 值 |
 |---|---|
-| 机器 | MacBook Pro / Apple Silicon |
-| 操作系统 | macOS |
+| 机器 | 主测：MacBook Pro / Apple Silicon（下表绝大多数证据产自这台）；复核：Windows x64 |
+| 操作系统 | macOS（主测）/ Windows（2026-12-07 复核） |
 | JDK | Java 17 |
-| 构建 | Maven（本机可用 `/Users/zhanshuihua/tools/apache-maven-3.9.9/bin/mvn`） |
+| 构建 | Maven（用 PATH 里的 `mvn`；主测机 3.9.9，复核机 3.9.16） |
 | 数据库 | MySQL 8.4，库 `meeting_ai`，13 张表 |
 | 后端 | Spring Boot 3.3.5，端口 8080 |
 | 前端 | 原生 HTML/CSS/JS，`http://localhost:8080/app.html` |
 | ASR | `mlx-community/whisper-large-v3-turbo`（`ai.asr.provider=whisper`） |
-| LLM | Ollama `qwen3.5:9b`（`http://127.0.0.1:11434`） |
+| LLM | 默认 Ollama `qwen3.5:9b`（`http://127.0.0.1:11434`）；可切任意 OpenAI 兼容云端端点（`ai.llm.provider=cloud`，前端保存后即时生效） |
 | 测试数据 | 5 场演示会议（3 音频 AI + 2 笔记手工）；`backend/uploads/demo_*` 5 个文件 |
-| 自动化测试 | **14 个测试类、118 个用例**（105 单元 + 13 集成）；2026-12-02 `mvn test` 118/118 |
+| 自动化测试 | **15 个测试类、120 个用例**（107 单元 + 13 集成）；2026-12-05 `mvn test` 120/120（macOS） |
 | 集成测试依赖 | 真实 Spring 容器 + 真实 MySQL；需要 `backend/application-local.yml` |
 
 ## 2. 测试工具与命令
@@ -26,21 +27,21 @@
 ### 2.1 构建与单元/集成测试
 
 ```bash
-cd "/Users/zhanshuihua/Desktop/javaee期末大作业/backend"
-mvn -B test                 # 期望 118/118
+cd backend
+mvn -B test                 # 期望 120/120
 mvn -B -DskipTests package  # 只编译打包
 ```
 
 说明：
 
-- 105 个单元测试用 Mockito 隔离依赖，不碰数据库。
+- 107 个单元测试用 Mockito 隔离依赖，不碰数据库（`OpenAiCompatLlmClientTest` 只测 HTTP 适配与 JSON 解析，用本地桩响应）。
 - 13 个集成测试（`FullChainIntegrationTest` 9 + `WebComponentsServerTest` 4）启动真实 Spring 容器与真实 MySQL，类级 `@Transactional` 回滚；两个 Scheduler 用 `@MockBean` 替换。
 - 批量原子性用例用 `Propagation.NOT_SUPPORTED` 观察真实回滚，finally 必须清理自提交数据。
 
 ### 2.2 前端语法
 
 ```bash
-cd "/Users/zhanshuihua/Desktop/javaee期末大作业"
+# 在仓库根执行
 node --check backend/src/main/resources/static/app.js
 node --check backend/src/main/resources/static/todo-sort.js
 ```
@@ -53,7 +54,7 @@ curl -s http://localhost:8080/api/health
 
 期望：`{"code":0,"message":"ok","data":{"app":"meeting-ai","time":"...","db":13}}`。
 
-> 2026-12-05 检查：8080 未监听；启动用 `./start.sh`，状态用 `./start.sh status`。
+> 2026-12-07 检查（Windows 复核机）：8080 未监听；启动用 `./start.sh`，状态用 `./start.sh status`。
 
 ### 2.4 数据库只读检查
 
@@ -77,22 +78,22 @@ SELECT COUNT(*) FROM ai_task;         -- 3
 
 | 类型 | 位置 | 说明 |
 |---|---|---|
-| 接口黑盒 | `docs/testing/scripts/`、`docs/testing/evidence/api-test.*` | 114 个检查点 |
-| Web 组件 | `docs/testing/scripts/verify_fixes.py`、`evidence/verify-fixes.log` | 14 项 |
-| UI/兼容 | `docs/testing/evidence/ui-test.*` | 22 项（21 通过 + 1 Firefox 环境阻塞） |
-| 性能 | `docs/testing/evidence/perf-*` | 5 场景（ab） |
-| 前端排序单测 | `docs/testing/evidence/todo-sort-unit.log` | `todo-sort.js` 纯函数 |
+| 接口黑盒 | `../JAVA会议纪要-归档/docs/testing/scripts/`、`../JAVA会议纪要-归档/docs/testing/evidence/api-test.*` | 114 个检查点 |
+| Web 组件 | `../JAVA会议纪要-归档/docs/testing/scripts/verify_fixes.py`、`evidence/verify-fixes.log` | 14 项 |
+| UI/兼容 | `../JAVA会议纪要-归档/docs/testing/evidence/ui-test.*` | 22 项（21 通过 + 1 Firefox 环境阻塞） |
+| 性能 | `../JAVA会议纪要-归档/docs/testing/evidence/perf-*` | 5 场景（ab） |
+| 前端排序单测 | `../JAVA会议纪要-归档/docs/testing/evidence/todo-sort-unit.log` | `todo-sort.js` 纯函数 |
 
 ## 3. 测试分层与范围
 
 | 层级 | 数量 | 覆盖 | 说明 |
 |---|---|---|---|
-| 单元测试 | 105 | 日期解析、人名对齐、切块、会议/待办/纪要 Service、AI 任务、文件 Service、Controller | Mockito 隔离；不碰 DB |
+| 单元测试 | 107 | 日期解析、人名对齐、切块、会议/待办/纪要 Service、AI 任务、云端 LLM 适配、文件 Service、Controller | Mockito 隔离；不碰 DB |
 | 集成测试 | 13 | 登录/建会/纪要/派发/执行/发布、AI 闸门、通知幂等、批量原子性、Web 组件 | 真实容器 + 真实 MySQL |
 | 接口黑盒 | 114 | 认证、组织、会议、文件、纪要、待办、通知、AI、搜索、审计、可用性 | 脚本 + curl |
 | Web 组件 | 14 | Servlet、Filter、Interceptor、Listener、Converter、Binder、redirect/forward、Session/Cookie | `verify_fixes.py` |
 | UI/兼容 | 22 | 登录、工作台、会议、待办、组织、消息、搜索、录音、预览 | Chrome/Edge/WebKit；Firefox 1 项阻塞 |
-| 性能 | 5 | 健康、会议列表、待办列表、搜索、登录 | P95 门限见 `docs/testing/测试报告.md` |
+| 性能 | 5 | 健康、会议列表、待办列表、搜索、登录 | P95 门限见 `../JAVA会议纪要-归档/docs/testing/测试报告.md` |
 | 手工回归 | 按模块 | 状态机、权限负向、AI 降级、文件预览 | 见第 7 节 |
 
 单元测试类与用例数：
@@ -104,6 +105,7 @@ SELECT COUNT(*) FROM ai_task;         -- 3
 | `MinutesPipelineTest` | 2 |
 | `TextChunkerTest` | 7 |
 | `AiTaskServiceTest` | 8 |
+| `OpenAiCompatLlmClientTest` | 2 |
 | `FileServiceTest` | 20 |
 | `MeetingServiceTest` | 8 |
 | `MinutesServiceTest` | 7 |
@@ -111,7 +113,7 @@ SELECT COUNT(*) FROM ai_task;         -- 3
 | `AuthControllerTest` | 5 |
 | `MeetingControllerTest` | 8 |
 | `TodoControllerTest` | 8 |
-| **合计** | **105** |
+| **合计** | **107** |
 
 集成测试：
 
@@ -120,22 +122,25 @@ SELECT COUNT(*) FROM ai_task;         -- 3
 | `FullChainIntegrationTest` | 9 | 手动主链、AI 只产草稿、已发布只读、通知幂等、批量原子性、Web 组件 |
 | `WebComponentsServerTest` | 4 | 原生 Servlet、健康检查、Cookie/Session、TraceFilter |
 
-## 4. 当前验证结果（2026-12-02）
+## 4. 当前验证结果（2026-12-05 全量 / 2026-12-07 复核）
 
 | 层级 | 结果 | 证据 |
 |---|---|---|
-| 单元测试 | 105/105 | `docs/testing/evidence/unit-test-summary.txt` |
-| 集成测试 | 13/13 | `backend/target/integration-evidence/`、`项目进度说明.md` §2.2 |
-| 全量 `mvn test` | **118/118** | 2026-12-02 执行记录 |
-| 接口黑盒 | 114/114 | `docs/testing/evidence/api-test-summary.json` |
-| Web 组件 | 14/14 | `docs/testing/evidence/verify-fixes.log` |
-| UI/兼容 | 21/22（Firefox 1 项环境阻塞） | `docs/testing/evidence/ui-test-summary.json` |
-| 性能 | 5/5 达标，Failed requests=0 | `docs/testing/evidence/perf-summary.json` |
+| 单元测试 | 107/107（13 类） | 2026-12-05 全量；2026-12-07 Windows 复核机 `mvn -B test` 单元部分同样 107/107 |
+| 集成测试 | 13/13（2026-12-05，macOS） | `backend/target/integration-evidence/`、`项目进度说明.md` §2.2 |
+| 全量 `mvn test` | **120/120**（2026-12-05） | `README.md` §10、`docs/工作流优化计划.md` |
+| 接口黑盒 | 114/114 | `../JAVA会议纪要-归档/docs/testing/evidence/api-test-summary.json` |
+| Web 组件 | 14/14 | `../JAVA会议纪要-归档/docs/testing/evidence/verify-fixes.log` |
+| UI/兼容 | 21/22（Firefox 1 项环境阻塞） | `../JAVA会议纪要-归档/docs/testing/evidence/ui-test-summary.json` |
+| 性能 | 5/5 达标，Failed requests=0 | `../JAVA会议纪要-归档/docs/testing/evidence/perf-summary.json` |
 | 演示库零污染 | 集成测试前后计数一致 | `项目进度说明.md` §2.2 |
+
+> **换机复核记录（2026-12-07，Windows）**：`mvn -B test` 共 120 项，单元 107 全绿；13 个集成用例全部失败，根因 `java.sql.SQLException: Access denied for user 'meeting'@'localhost' (using password: YES)`。这是本机 MySQL 账号/密码未配置（缺可用的 `backend/application-local.yml` 或 `meeting` 授权），**不是代码回归**；集成测试的 13/13 结论仍以 macOS 证据为准。补齐数据库后需在本机重跑确认。
+> `../JAVA会议纪要-归档/docs/testing/evidence/unit-test-summary.txt` 仍是 2026-11-30 的 12 类/105 用例快照，不含 `OpenAiCompatLlmClientTest`。
 
 ## 5. 关键业务用例（按不变量）
 
-> 历史 T-01~T-54 编号已合并到 `docs/testing/测试用例.md` 与 `docs/testing/测试报告.md`；本文只保留当前必须回归的关键项。
+> 历史 T-01~T-54 编号已合并到 `../JAVA会议纪要-归档/docs/testing/测试用例.md` 与 `../JAVA会议纪要-归档/docs/testing/测试报告.md`；本文只保留当前必须回归的关键项。
 
 | ID | 用例 | 期望 | 证据/实现 |
 |---|---|---|---|
@@ -159,9 +164,12 @@ SELECT COUNT(*) FROM ai_task;         -- 3
 | K-18 | 写请求身份 | 缺身份 400；身份不存在/停用 401 | `WebComponentsServerTest`、`LoginInterceptor` |
 | K-19 | 全局搜索 | 四类结果；空关键字返回空；`%/_` 转义 | 接口黑盒 5/5 |
 | K-20 | 演示库计数 | 5 会议/5 文件/5 纪要/48 待办/63 通知/3 AI 任务/23 审计 | `db/demo_dataset.sql`、`demo-data-check.log` |
+| K-21 | AI 引擎设置仅 ADMIN、Key 只回显掩码 | 非 ADMIN `PUT /api/ai/settings` → 403；`GET` 返回 `apiKeyMasked` 而非明文 | 代码 `AiLlmSettingsService.assertAdmin`/`toVO`；**无自动化用例，需补测或手工验证** |
 
 ## 6. 未验证 / 阻塞
 
+- **AI 引擎设置与运行时切换**：`AiLlmSettingsService`（ADMIN 校验、Key 掩码、原子写 + 600 权限）与 `RuntimeLlmClient`（保存后按版本号重建底层客户端）没有专属自动化用例；`OpenAiCompatLlmClientTest` 只覆盖云端 HTTP 适配与 JSON/usage 解析（2 例）。保存即生效、连通性测试按钮目前靠手工验证。
+- **Windows 复核机集成测试**：2026-12-07 `mvn -B test` 的 13 个集成用例全部失败（`Access denied for user 'meeting'@'localhost'`），本机数据库账号未配置，属环境阻塞而非代码回归；见第 4 节换机复核记录。
 - **Firefox 兼容**：自动化环境无 Firefox，22 项 UI 中 1 项阻塞；同页 Chrome/Edge/WebKit 正常。
 - **AI 降级**：Ollama 停止/`ai.enabled=false` 的失败路径有代码与历史验证，最近构建后未复跑。
 - **真实多人会议准确率**：未建立独立人工标注集，只报转写耗时/RTF，不报 CER/WER。
@@ -173,7 +181,7 @@ SELECT COUNT(*) FROM ai_task;         -- 3
 ### 7.1 最小回归（任何后端改动）
 
 1. `mvn -B -DskipTests package` 成功；
-2. `mvn -B test` 118/118（至少跑受影响模块 + 集成测试）；
+2. `mvn -B test` 120/120（至少跑受影响模块 + 集成测试）；
 3. 启动服务，`GET /api/health` 返回 `code=0`、`db=13`；
 4. `GET /api/meeting/page` 能返回列表；
 5. 打开 `/app.html`，工作台/会议/待办/组织/消息五页能渲染；
@@ -209,6 +217,8 @@ SELECT COUNT(*) FROM ai_task;         -- 3
 6. AI 待办落 `DRAFT`，不自动通知；
 7. 批量预检 ≤10 文件/≤1GB/≤3h；部分失败 → `PARTIAL_SUCCESS`；
 8. 文件预览 Range 206；文字稿可读；权限 403。
+9. AI 引擎设置：ADMIN 保存本地/云端配置后立即生效（无需重启），`GET /api/ai/status` 的 `provider`/`model` 随之变化；非 ADMIN → 403；`GET /api/ai/settings` 只有掩码，无明文 Key。
+10. 云端模式连通性测试按钮：地址/模型/Key 错误时返回 `success=false` 并给出可读原因，不产生 AI 任务、不改纪要/待办。
 
 ### 7.5 文档与数据
 
