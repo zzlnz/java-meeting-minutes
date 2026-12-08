@@ -1,6 +1,9 @@
 package com.zhanshuihua.meeting.common;
 
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -13,6 +16,10 @@ import java.util.Set;
 public final class TextSimilarity {
 
     public static final double NEAR_DUPLICATE_THRESHOLD = 0.60;
+    private static final int MIN_CORE_LENGTH = 6;
+    private static final int MIN_CONTAINMENT_LENGTH = 12;
+    private static final double MIN_PREFIX_COVERAGE = 0.80;
+    private static final List<String> PURPOSE_MARKERS = List.of("避免", "确保", "以免", "防止", "以保证");
 
     private TextSimilarity() {
     }
@@ -24,6 +31,69 @@ public final class TextSimilarity {
             return false;
         }
         return bigramJaccard(left, right) >= NEAR_DUPLICATE_THRESHOLD;
+    }
+
+    /**
+     * 剥离已知人名前缀与尾部目的从句后再做近似重复判定，
+     * 并对较长精简核心的连续包含/高覆盖前缀判重，
+     * 用于拦截“张三负责对接…”“精简版 vs 扩写版”等同类同义待办。
+     */
+    public static boolean isNearDuplicate(String a, String b, Collection<String> knownNames) {
+        if (isNearDuplicate(a, b)) {
+            return true;
+        }
+        String left = stripForCompare(a, knownNames);
+        String right = stripForCompare(b, knownNames);
+        if (left.isEmpty() || right.isEmpty()) {
+            return false;
+        }
+        if (bigramJaccard(left, right) >= NEAR_DUPLICATE_THRESHOLD) {
+            return true;
+        }
+        return isCoreContained(left, right);
+    }
+
+    private static boolean isCoreContained(String left, String right) {
+        String shorter = left.length() <= right.length() ? left : right;
+        String longer = left.length() <= right.length() ? right : left;
+        if (shorter.length() >= MIN_CONTAINMENT_LENGTH && longer.contains(shorter)) {
+            return true;
+        }
+        int prefix = 0;
+        int limit = shorter.length();
+        while (prefix < limit && left.charAt(prefix) == right.charAt(prefix)) {
+            prefix++;
+        }
+        return prefix >= MIN_CONTAINMENT_LENGTH && (double) prefix / limit >= MIN_PREFIX_COVERAGE;
+    }
+
+    private static String stripForCompare(String text, Collection<String> knownNames) {
+        String s = normalize(text);
+        if (s.isEmpty()) {
+            return s;
+        }
+        if (knownNames != null && !knownNames.isEmpty()) {
+            List<String> sortedNames = knownNames.stream()
+                    .map(TextSimilarity::normalize)
+                    .filter(name -> !name.isEmpty())
+                    .distinct()
+                    .sorted(Comparator.comparingInt(String::length).reversed())
+                    .toList();
+            for (String name : sortedNames) {
+                if (s.startsWith(name) && s.length() > name.length()) {
+                    s = s.substring(name.length());
+                    break;
+                }
+            }
+        }
+        int cut = -1;
+        for (String marker : PURPOSE_MARKERS) {
+            int idx = s.indexOf(marker);
+            if (idx >= MIN_CORE_LENGTH && (cut < 0 || idx < cut)) {
+                cut = idx;
+            }
+        }
+        return cut >= 0 ? s.substring(0, cut) : s;
     }
 
     private static double bigramJaccard(String left, String right) {

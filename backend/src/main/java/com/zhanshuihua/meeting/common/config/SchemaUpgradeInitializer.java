@@ -20,7 +20,10 @@ public class SchemaUpgradeInitializer {
     @EventListener(ApplicationReadyEvent.class)
     public void init() {
         addColumn("meeting", "template_type", "VARCHAR(24) NOT NULL DEFAULT 'GENERAL'");
+        addColumn("meeting", "transcript_model", "VARCHAR(128) NULL COMMENT '转写全文使用的 ASR 模型'");
         addColumn("meeting_file", "transcript_segments", "LONGTEXT NULL");
+        addColumn("meeting_file", "asr_model", "VARCHAR(128) NULL COMMENT '该文件转写使用的 ASR 模型'");
+        addColumn("meeting_file", "content_hash", "VARCHAR(64) NULL COMMENT '文件内容指纹 SHA-256'");
         addColumn("meeting_minutes", "gaps", "LONGTEXT NULL COMMENT '分块抽取缺口 JSON 数组'");
         log.info("增量表结构检查完成");
     }

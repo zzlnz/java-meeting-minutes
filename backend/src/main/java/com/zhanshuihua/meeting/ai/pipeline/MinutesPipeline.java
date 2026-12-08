@@ -6,6 +6,7 @@ import com.zhanshuihua.meeting.ai.config.AiProperties;
 import com.zhanshuihua.meeting.ai.llm.LlmClient;
 import com.zhanshuihua.meeting.ai.service.AiTraceService;
 import com.zhanshuihua.meeting.common.BizException;
+import com.zhanshuihua.meeting.common.TextSimilarity;
 import com.zhanshuihua.meeting.meeting.entity.Meeting;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,11 +14,10 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -190,7 +190,9 @@ public class MinutesPipeline {
                     content, assignee.name(), draft.getDueTime(), assignee.needReview());
             todos.add(draft);
         }
-        out.setTodos(todoDeduper.dedupe(todos));
+        List<String> knownNames = whitelist == null ? List.of()
+                : whitelist.stream().map(UserRef::name).filter(Objects::nonNull).toList();
+        out.setTodos(todoDeduper.dedupe(todos, knownNames));
         return out;
     }
 
@@ -249,7 +251,7 @@ public class MinutesPipeline {
     }
 
     private List<AiMinutesJson.Topic> dedupeTopics(List<AiMinutesJson.Topic> topics) {
-        Map<String, AiMinutesJson.Topic> map = new LinkedHashMap<>();
+        List<AiMinutesJson.Topic> result = new ArrayList<>();
         for (AiMinutesJson.Topic topic : topics) {
             if (topic == null || topic.getTitle() == null) {
                 continue;
@@ -258,18 +260,33 @@ public class MinutesPipeline {
             if (key.isEmpty()) {
                 continue;
             }
-            AiMinutesJson.Topic existing = map.get(key);
+            AiMinutesJson.Topic existing = findNearTopic(result, key);
             if (existing == null) {
+                topic.setTitle(key);
                 topic.setSourceFiles(mergeSourceList(topic.getSourceFiles()));
-                map.put(key, topic);
+                result.add(topic);
             } else {
                 existing.setSourceFiles(mergeSourceList(existing.getSourceFiles(), topic.getSourceFiles()));
-                if (!hasText(existing.getConclusion()) && hasText(topic.getConclusion())) {
-                    existing.setConclusion(topic.getConclusion());
+                if (hasText(topic.getConclusion())) {
+                    String candidateConclusion = topic.getConclusion().trim();
+                    if (!hasText(existing.getConclusion())
+                            || candidateConclusion.length() > existing.getConclusion().trim().length()) {
+                        existing.setConclusion(candidateConclusion);
+                    }
                 }
             }
         }
-        return new ArrayList<>(map.values());
+        return result;
+    }
+
+    private AiMinutesJson.Topic findNearTopic(List<AiMinutesJson.Topic> topics, String title) {
+        for (AiMinutesJson.Topic existing : topics) {
+            String existingTitle = existing.getTitle();
+            if (existingTitle.equals(title) || TextSimilarity.isNearDuplicate(existingTitle, title)) {
+                return existing;
+            }
+        }
+        return null;
     }
 
     private List<AiMinutesJson.Decision> dedupeDecisions(List<AiMinutesJson.Decision> decisions) {

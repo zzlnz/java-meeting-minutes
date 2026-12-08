@@ -20,11 +20,17 @@ public class BatchPrecheckVO {
 
     private int audioDurationSeconds;
     private String audioDurationText;
+    private int pendingAudioCount;
     private boolean durationEstimated;
 
     private int estimatedMinSeconds;
     private int estimatedMaxSeconds;
     private String estimatedText;
+    private int estimatedAsrSeconds;
+    private int estimatedLlmSeconds;
+    private String estimatedAsrText;
+    private String estimatedLlmText;
+    private String engineSummary;
 
     private boolean canStart;
     private boolean running;

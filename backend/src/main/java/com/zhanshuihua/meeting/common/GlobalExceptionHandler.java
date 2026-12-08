@@ -23,13 +23,13 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 public class GlobalExceptionHandler {
 
     @ExceptionHandler(BizException.class)
-    public ResponseEntity<Result<Void>> handleBiz(BizException exception) {
+    public ResponseEntity<Result<Object>> handleBiz(BizException exception) {
         log.warn("业务异常: code={}, message={}", exception.getCode(), exception.getMessage());
         HttpStatus status = HttpStatus.resolve(exception.getCode());
         if (status == null) {
             status = HttpStatus.BAD_REQUEST;
         }
-        return ResponseEntity.status(status).body(Result.fail(exception.getCode(), exception.getMessage()));
+        return ResponseEntity.status(status).body(Result.fail(exception.getCode(), exception.getMessage(), exception.getData()));
     }
 
     @ExceptionHandler({MethodArgumentNotValidException.class, BindException.class})

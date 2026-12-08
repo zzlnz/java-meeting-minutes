@@ -36,6 +36,10 @@ public class MeetingFile {
     private String transcriptSegments;
     /** ASR / MANUAL */
     private String contentSource;
+    /** 实际执行转写的 ASR 模型 */
+    private String asrModel;
+    /** 文件内容指纹 SHA-256 */
+    private String contentHash;
     private Long uploadedBy;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

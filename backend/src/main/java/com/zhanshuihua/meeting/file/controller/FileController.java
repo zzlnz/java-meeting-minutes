@@ -7,6 +7,8 @@ import com.zhanshuihua.meeting.file.dto.BatchParseForm;
 import com.zhanshuihua.meeting.file.dto.BatchPrecheckVO;
 import com.zhanshuihua.meeting.file.dto.FileForm;
 import com.zhanshuihua.meeting.file.dto.FileVO;
+import com.zhanshuihua.meeting.file.dto.UploadDuplicateCheckRequest;
+import com.zhanshuihua.meeting.file.dto.UploadDuplicateCheckVO;
 import com.zhanshuihua.meeting.file.service.FileService;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -54,12 +56,23 @@ public class FileController {
         return Result.ok(fileService.page(page, size, meetingId, category, tag, keyword));
     }
 
-    /** 支持一次选择多个文件；单文件上限由 spring.servlet.multipart 控制 */
+    /** 上传前查重：检测同名、同内容（跨会议/同会议）及批次内重复 */
+    @PostMapping("/check-duplicate")
+    public Result<UploadDuplicateCheckVO> checkDuplicate(
+            @RequestParam Long meetingId,
+            @RequestBody(required = false) UploadDuplicateCheckRequest request,
+            @RequestParam Long operatorId) {
+        List<UploadDuplicateCheckRequest.FileCandidate> files = request == null ? List.of() : request.getFiles();
+        return Result.ok(fileService.checkDuplicates(meetingId, files, operatorId));
+    }
+
+    /** 支持一次选择多个文件；单文件上限由 spring.servlet.multipart 控制；支持 force=true 强制覆盖提醒上传 */
     @PostMapping("/upload")
     public Result<Map<String, Object>> upload(@RequestParam Long meetingId,
                                               @RequestParam("files") MultipartFile[] files,
-                                              @RequestParam Long uploadedBy) {
-        List<Long> ids = fileService.upload(meetingId, files, uploadedBy);
+                                              @RequestParam Long uploadedBy,
+                                              @RequestParam(defaultValue = "false") boolean force) {
+        List<Long> ids = fileService.upload(meetingId, files, uploadedBy, force);
         return Result.ok(Map.of("count", ids.size(), "ids", ids));
     }
 

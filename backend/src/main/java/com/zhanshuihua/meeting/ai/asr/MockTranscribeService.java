@@ -26,4 +26,9 @@ public class MockTranscribeService implements TranscribeService {
     public String transcribe(String audioPath) {
         return SAMPLE;
     }
+
+    @Override
+    public TranscribeResult transcribeDetail(String audioPath) {
+        return new TranscribeResult(transcribe(audioPath), null, "模拟转写（mock）");
+    }
 }

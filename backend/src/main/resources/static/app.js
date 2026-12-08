@@ -36,12 +36,14 @@
 
   const STAGES = {
     QUEUED: '已排队',
-    TRANSCRIBE: '正在听录音',
-    SEGMENT: '正在分段',
-    EXTRACT: '正在提炼要点',
-    MERGE: '正在合并内容',
-    NORMALIZE: '正在校对',
-    DONE: '已完成'
+    TRANSCRIBE: '① ASR 转写',
+    SEGMENT: '② 转待办 · 切分',
+    EXTRACT: '② 转待办 · 提炼',
+    MERGE: '② 转待办 · 归并',
+    NORMALIZE: '② 转待办 · 校对',
+    REVIEW: '② 转待办 · 复核',
+    DONE: '已完成',
+    FAILED: '已失败'
   };
 
   const ROLE = { ADMIN: '管理员', MANAGER: '部门经理', EMPLOYEE: '员工' };
@@ -81,6 +83,7 @@
     minutesVersions: [],
     tasks: new Map(),
     taskTimer: null,
+    smoothTimer: null,
     previewEsc: null,
     uploadId: null,
     filterDept: null,
@@ -316,7 +319,7 @@
     setTimeout(() => el.remove(), 3200);
   }
 
-  function modal(title, bodyHtml, onOk, okText, hideCancel = false, extraFootHtml = '') {
+  function modal(title, bodyHtml, onOk, okText, hideCancel = false, extraFootHtml = '', cancelText = '取消') {
     const root = $('#modalRoot');
     cleanupModalRoot();
     root.innerHTML = `
@@ -325,7 +328,7 @@
           <h3>${esc(title)}</h3>
           <div class="modal-body">${bodyHtml}</div>
           <div class="modal-foot">
-            ${hideCancel ? '' : '<button class="btn ghost" id="mCancel">取消</button>'}
+            ${hideCancel ? '' : `<button class="btn ghost" id="mCancel">${esc(cancelText || '取消')}</button>`}
             ${extraFootHtml}
             <button class="btn primary" id="mOk">${esc(okText || '保存')}</button>
           </div>
@@ -416,9 +419,18 @@
 
   function aiProviderLabel(s) {
     if (!s) return '在线';
-    if (!s.enabled) return '离线';
-    if (s.provider === 'cloud') return s.apiKeyConfigured ? '云端' : '云端未配置';
-    return '本地';
+    if (!s.enabled) return '已关闭';
+    if (s.provider === 'cloud') return s.apiKeyConfigured ? '云端 API' : '云端未配置';
+    return '本地 Ollama';
+  }
+
+  function asrEngineLabel(s) {
+    if (!s) return '—';
+    if (s.asrLabel) return s.asrLabel;
+    if (s.asrProvider === 'tencent') return '腾讯云 ASR';
+    if (s.asrProvider === 'dashscope') return '云端百炼 ASR';
+    if (s.asrProvider === 'mock') return '模拟转写';
+    return '本地 Whisper';
   }
 
   function renderAiStatus() {
@@ -427,27 +439,61 @@
     const s = state.aiStatus;
     const label = aiProviderLabel(s);
     const labelEl = el.querySelector('[data-ai-label]');
-    if (labelEl) labelEl.textContent = '会议助理 · ' + label;
-    el.classList.toggle('offline', !!(s && !s.enabled));
-    el.classList.toggle('cloud', !!(s && s.provider === 'cloud'));
+    const metaEl = el.querySelector('[data-ai-meta]');
+    const isCloud = !!(s && s.provider === 'cloud');
+    const isOffline = !!(s && !s.enabled);
+    if (labelEl) labelEl.textContent = label;
+    if (metaEl) {
+      metaEl.textContent = s
+        ? (s.model || '—') + ' · ' + asrEngineLabel(s)
+        : '点击查看配置';
+    }
+    el.classList.toggle('offline', isOffline);
+    el.classList.toggle('cloud', !isOffline && isCloud);
+    el.classList.toggle('local', !isOffline && !isCloud);
     const action = el.querySelector('.ai-status-action');
     if (action) action.hidden = user.role !== 'ADMIN';
     el.title = s
-      ? (s.provider === 'cloud' ? '云端模型：' : '本地模型：') + (s.model || '—')
-        + (s.provider === 'cloud' && !s.apiKeyConfigured ? '（未配置 API Key）' : '')
+      ? '纪要模型：' + label + '（' + (s.model || '—') + '）'
+        + (isCloud && !s.apiKeyConfigured ? ' · 未配置 API Key' : '')
+        + '\n语音转写：' + asrEngineLabel(s) + (s.asrModel ? '（' + s.asrModel + '）' : '')
       : '配置 AI 引擎';
   }
 
   function renderAiEngine() {
-    const el = $('#aiEngine');
-    if (!el) return;
     const s = state.aiStatus;
-    if (!s) {
-      el.textContent = '';
-      return;
+    const el = $('#aiEngine');
+    if (el) {
+      el.textContent = s
+        ? 'AI 总结：' + aiProviderLabel(s) + '（' + (s.model || '—') + '） · 语音转写：' + asrEngineLabel(s)
+        : '';
     }
-    el.textContent = 'AI 引擎：' + aiProviderLabel(s) + ' · ' + (s.model || '—')
-      + (s.asrProvider === 'mock' ? ' · ASR 模拟' : '');
+    const detailEl = $('#detailAiEngine');
+    if (detailEl) {
+      if (!s) {
+        detailEl.innerHTML = '';
+        detailEl.hidden = true;
+      } else {
+        detailEl.hidden = false;
+        const isCloud = s.provider === 'cloud';
+        const asrCloud = !!s.asrCloud;
+        detailEl.innerHTML = `
+          <div class="side-ai-head">
+            <span>当前 AI 引擎</span>
+            ${user && user.role === 'ADMIN' ? '<button type="button" class="text-btn" id="detailAiSwitch">切换</button>' : ''}
+          </div>
+          <div class="side-ai-row">
+            <span class="side-ai-k">纪要总结</span>
+            <span class="side-ai-tag ${isCloud ? 'cloud' : 'local'}">${esc(aiProviderLabel(s))} · ${esc(s.model || '—')}</span>
+          </div>
+          <div class="side-ai-row">
+            <span class="side-ai-k">语音转写</span>
+            <span class="side-ai-tag ${asrCloud ? 'cloud' : 'local'}">${esc(asrEngineLabel(s))}</span>
+          </div>`;
+        const switchBtn = $('#detailAiSwitch');
+        if (switchBtn) switchBtn.onclick = openAiSettings;
+      }
+    }
   }
 
   /**
@@ -470,14 +516,46 @@
     let provider = s.provider === 'cloud' ? 'cloud' : 'ollama';
     let clearKey = false;
     const keyConfigured = !!s.apiKeyConfigured;
+    const activeStatus = state.aiStatus;
+    const activeLlmText = activeStatus
+      ? aiProviderLabel(activeStatus) + ' · ' + (activeStatus.model || '—')
+      : (provider === 'cloud' ? '云端 API · ' + (s.cloudModel || '—') : '本地 Ollama · ' + (s.localModel || 'MiniCPM5-15B-A2.5B'));
+    const activeAsrText = activeStatus
+      ? asrEngineLabel(activeStatus) + (activeStatus.asrModel ? '（' + activeStatus.asrModel + '）' : '')
+      : '随后端配置';
+
+    const rawAsrEngine = s.asrEngineType || (activeStatus && activeStatus.asrModel) || '16k_zh';
+    const asrEngine = rawAsrEngine === 'local' ? 'local_auto' : rawAsrEngine;
+    const renderAsrGroup = (groupLabel, opts) => `<optgroup label="${esc(groupLabel)}">${opts.map((opt) =>
+      `<option value="${opt.value}"${asrEngine === opt.value ? ' selected' : ''}>${esc(opt.label)}</option>`
+    ).join('')}</optgroup>`;
+    const asrOptions = [
+      renderAsrGroup('腾讯云 ASR（云端）', [
+        { value: '16k_zh', label: '普通话通用（16k_zh）— 普通话 + 少量英语' },
+        { value: '16k_zh-PY', label: '中英粤三语混合（16k_zh-PY）— 普通话 + 英语 + 粤语' },
+        { value: '16k_en', label: '英语专精（16k_en）— 纯英语会议' },
+        { value: '16k_ca', label: '粤语专精（16k_ca）— 纯粤语会议' }
+      ]),
+      renderAsrGroup('本地 Whisper（离线 · 不消耗云端额度）', [
+        { value: 'local_auto', label: '本地 Whisper · 自动识别（中英粤混合）' },
+        { value: 'local_zh', label: '本地 Whisper · 普通话' },
+        { value: 'local_en', label: '本地 Whisper · 英语' },
+        { value: 'local_yue', label: '本地 Whisper · 粤语' }
+      ])
+    ].join('');
 
     const body = `
+      <div class="ai-current-banner ${provider === 'cloud' ? 'cloud' : 'local'}">
+        <div><b>当前生效纪要引擎：</b>${esc(activeLlmText)}</div>
+        <div><b>当前生效语音转写：</b>${esc(activeAsrText)}</div>
+      </div>
+
       <div class="ai-mode" role="group" aria-label="AI 运行模式">
         <button type="button" class="ai-mode-btn${provider === 'ollama' ? ' active' : ''}" data-ai-provider="ollama">
-          <b>本地 Ollama</b><span>离线可用 · 答辩默认</span>
+          <b>本地 Ollama</b><span>离线可用 · 数据不出本地</span>
         </button>
         <button type="button" class="ai-mode-btn${provider === 'cloud' ? ' active' : ''}" data-ai-provider="cloud">
-          <b>云端 API</b><span>OpenAI 兼容 · 需 Key</span>
+          <b>云端 API</b><span>高速精准 · 需 API Key</span>
         </button>
       </div>
 
@@ -489,10 +567,15 @@
         </div>
         <div class="field">
           <label for="aiLocalModel">本地模型</label>
-          <input id="aiLocalModel" value="${esc(s.localModel || 'qwen3.5:9b')}"
-            placeholder="qwen3.5:9b" autocomplete="off">
+          <input id="aiLocalModel" value="${esc(s.localModel || 'MiniCPM5-15B-A2.5B')}"
+            placeholder="MiniCPM5-15B-A2.5B" autocomplete="off">
         </div>
-        <div class="form-hint">需先启动 Ollama 并 pull 对应模型；本地模式不读取云端 Key。</div>
+        <div class="ai-presets">
+          <button type="button" class="ai-preset" data-local-model="MiniCPM5-15B-A2.5B">MiniCPM5-15B-A2.5B（默认）</button>
+          <button type="button" class="ai-preset" data-local-model="qwen3.5:9b">qwen3.5:9b</button>
+          <button type="button" class="ai-preset" data-local-model="gpt-oss:20b">gpt-oss:20b</button>
+        </div>
+        <div class="form-hint">需先启动 Ollama 并加载对应模型；本地模式不读取云端 Key。</div>
       </div>
 
       <div class="ai-fields" id="aiCloudFields"${provider === 'cloud' ? '' : ' hidden'}>
@@ -506,7 +589,9 @@
           <input id="aiCloudModel" value="${esc(s.cloudModel || '')}" placeholder="qwen-plus" autocomplete="off">
         </div>
         <div class="ai-presets">
-          <button type="button" class="ai-preset" data-base="https://dashscope.aliyuncs.com/compatible-mode/v1" data-model="qwen-plus">阿里云百炼</button>
+          <button type="button" class="ai-preset" data-preset-kind="bailian" data-base="https://dashscope.aliyuncs.com/compatible-mode/v1" data-model="qwen-max">百炼 qwen-max</button>
+          <button type="button" class="ai-preset" data-preset-kind="bailian" data-base="https://dashscope.aliyuncs.com/compatible-mode/v1" data-model="qwen-plus">百炼 qwen-plus</button>
+          <button type="button" class="ai-preset" data-preset-kind="bailian" data-base="https://dashscope.aliyuncs.com/compatible-mode/v1" data-model="qwen-flash">百炼 qwen-flash</button>
           <button type="button" class="ai-preset" data-base="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
           <button type="button" class="ai-preset" data-base="https://ark.cn-beijing.volces.com/api/v3" data-model="">火山方舟</button>
         </div>
@@ -527,6 +612,18 @@
         </div>
       </div>
 
+      <div class="ai-asr-section">
+        <div class="field">
+          <div class="ai-label-row">
+            <label for="aiAsrEngine">语音转写语种（腾讯云 ASR / 本地）</label>
+            <button type="button" class="text-btn" id="aiAsrTestBtn">测试转写连接</button>
+          </div>
+          <select id="aiAsrEngine">${asrOptions}</select>
+          <div class="form-hint">切换后立即生效，无需重启；混合语种云端推荐 16k_zh-PY，离线或节约额度可选本地 Whisper。</div>
+          <div class="ai-test-result" id="aiAsrTestResult"></div>
+        </div>
+      </div>
+
       <div class="ai-test-result" id="aiTestResult"></div>
     `;
 
@@ -538,7 +635,8 @@
         cloudBaseUrl: $('#aiCloudBaseUrl').value.trim(),
         cloudModel: $('#aiCloudModel').value.trim(),
         jsonMode: $('#aiJsonMode').checked,
-        clearApiKey: clearKey
+        clearApiKey: clearKey,
+        asrEngineType: $('#aiAsrEngine') ? $('#aiAsrEngine').value : '16k_zh'
       };
       const key = $('#aiCloudKey').value.trim();
       if (key) payload.apiKey = key;
@@ -556,15 +654,17 @@
         body: payload
       });
       await loadAiStatus();
-      toast(provider === 'cloud' ? '已切换到云端模型' : '已切换到本地模型');
+      toast('已保存 AI 与语音转写设置并即时生效');
       return true;
     }, '保存并切换', false, '<button type="button" class="btn ghost ai-test-btn" id="aiTestBtn">测试连接</button>');
 
     const resetTest = () => {
-      const el = $('#aiTestResult');
-      if (!el) return;
-      el.className = 'ai-test-result';
-      el.textContent = '';
+      ['#aiTestResult', '#aiAsrTestResult'].forEach((sel) => {
+        const el = $(sel);
+        if (!el) return;
+        el.className = 'ai-test-result';
+        el.textContent = '';
+      });
     };
 
     const keyHint = () => {
@@ -611,9 +711,20 @@
       $('#aiToggleKey').textContent = show ? '隐藏' : '显示';
     };
 
-    $$('#modalRoot .ai-preset').forEach((b) => {
+    $$('#modalRoot [data-local-model]').forEach((b) => {
       b.onclick = () => {
-        $('#aiCloudBaseUrl').value = b.dataset.base;
+        $('#aiLocalModel').value = b.dataset.localModel;
+        resetTest();
+      };
+    });
+
+    $$('#modalRoot .ai-preset[data-base]').forEach((b) => {
+      b.onclick = () => {
+        const curBase = $('#aiCloudBaseUrl').value.trim();
+        const isBailianUrl = curBase.includes('maas.aliyuncs.com') || curBase.includes('dashscope.aliyuncs.com');
+        if (!(b.dataset.presetKind === 'bailian' && isBailianUrl)) {
+          $('#aiCloudBaseUrl').value = b.dataset.base;
+        }
         if (b.dataset.model) {
           $('#aiCloudModel').value = b.dataset.model;
         } else {
@@ -629,6 +740,44 @@
       if (el) el.oninput = resetTest;
     });
     $('#aiJsonMode').onchange = resetTest;
+    if ($('#aiAsrEngine')) $('#aiAsrEngine').onchange = resetTest;
+
+    const formatAsrTestText = (asr) => {
+      if (!asr) return '';
+      const target = (asr.label || asr.engineType || '').trim();
+      if (asr.success) {
+        const parts = [asr.message || '连接成功'];
+        if (target) parts.push(target);
+        if (asr.detail) parts.push(asr.detail);
+        parts.push(((asr.latencyMs || 0) / 1000).toFixed(1) + 's');
+        return parts.join(' · ');
+      }
+      return '连接失败' + (target ? '（' + target + '）' : '') + '：' + (asr.message || '未知错误');
+    };
+
+    const asrTestBtn = $('#aiAsrTestBtn');
+    if (asrTestBtn) {
+      asrTestBtn.onclick = async () => {
+        const asrResult = $('#aiAsrTestResult');
+        const engine = $('#aiAsrEngine') ? $('#aiAsrEngine').value : '16k_zh';
+        asrTestBtn.disabled = true;
+        asrResult.className = 'ai-test-result testing';
+        asrResult.textContent = '正在测试语音转写连接…';
+        try {
+          const data = await api('/api/ai/settings/test-asr?operatorId=' + encodeURIComponent(user.id), {
+            method: 'POST',
+            body: { asrEngineType: engine }
+          });
+          asrResult.className = 'ai-test-result ' + (data.success ? 'ok' : 'err');
+          asrResult.textContent = formatAsrTestText(data);
+        } catch (e) {
+          asrResult.className = 'ai-test-result err';
+          asrResult.textContent = '连接失败：' + e.message;
+        } finally {
+          asrTestBtn.disabled = false;
+        }
+      };
+    }
 
     $('#aiTestBtn').onclick = async () => {
       const btn = $('#aiTestBtn');
@@ -641,20 +790,22 @@
       }
       btn.disabled = true;
       result.className = 'ai-test-result testing';
-      result.textContent = '正在连接模型…';
+      result.textContent = '正在连接模型并测试语音转写…';
       try {
         const data = await api('/api/ai/settings/test?operatorId=' + encodeURIComponent(user.id), {
           method: 'POST',
           body: payload
         });
-        if (data.success) {
-          result.className = 'ai-test-result ok';
-          result.textContent = '连接成功 · ' + (data.model || '') + ' · '
-            + ((data.latencyMs || 0) / 1000).toFixed(1) + 's';
-        } else {
-          result.className = 'ai-test-result err';
-          result.textContent = '连接失败：' + (data.message || '未知错误');
+        const llmOk = !!data.success;
+        const llmText = llmOk
+          ? '纪要模型：连接成功 · ' + (data.model || '') + ' · ' + ((data.latencyMs || 0) / 1000).toFixed(1) + 's'
+          : '纪要模型：连接失败：' + (data.message || '未知错误');
+        const lines = [`<div class="ai-test-line ${llmOk ? 'ok' : 'err'}">${esc(llmText)}</div>`];
+        if (data.asr) {
+          lines.push(`<div class="ai-test-line ${data.asr.success ? 'ok' : 'err'}">${esc('语音转写：' + formatAsrTestText(data.asr))}</div>`);
         }
+        result.className = 'ai-test-result';
+        result.innerHTML = lines.join('');
       } catch (e) {
         result.className = 'ai-test-result err';
         result.textContent = '连接失败：' + e.message;
@@ -976,16 +1127,25 @@
     const parseHint = canParse ? '' : '结束会议后才能整理纪要';
     const canManageFiles = canEditMeeting(meeting);
     const rows = (files || []).map((f) => {
-      const st = FILE_STATUS[f.parseStatus] || [f.parseStatus || '—', 'gray'];
+      const isPendingAudio = f.category === 'AUDIO' && !f.hasContent && f.parseStatus === 'UPLOADED';
+      const st = isPendingAudio
+        ? ['待转写', 'gray']
+        : (FILE_STATUS[f.parseStatus] || [f.parseStatus || '—', 'gray']);
       const tags = (f.tags || []).map((t) => `<span class="file-tag">${esc(t)}</span>`).join('');
       const running = FILE_RUNNING.has(f.parseStatus);
       const canManageFile = canManageFiles
         || (f.uploadedBy != null && Number(f.uploadedBy) === Number(user.id));
+      const parseBtnText = f.parseStatus === 'SUCCESS'
+        ? '重新整理'
+        : (f.category === 'AUDIO' && !f.hasContent ? '转写并整理' : '整理');
+      const audioSub = f.category === 'AUDIO'
+        ? (f.asrModel ? ' · 转写：' + esc(f.asrModel) : (f.hasContent ? ' · 已转写' : ' · 未转写'))
+        : '';
       return `<tr data-file-row="${f.id}">
         <td>${canManageFiles ? `<input type="checkbox" data-file-id="${f.id}">` : ''}</td>
         <td>
           <div class="content"><button class="file-link" data-act="preview-file" data-id="${f.id}" title="预览${f.category === 'TEXT' ? '文字稿' : '录音和对应文字稿'}">${esc(f.originalName)}</button></div>
-          <div class="sub">${f.category === 'TEXT' ? '文字稿' : '录音'} · ${esc(f.uploadedByName || '—')} · ${fmt(f.createdAt)}</div>
+          <div class="sub">${f.category === 'TEXT' ? '文字稿' : '录音'} · ${esc(f.uploadedByName || '—')} · ${fmt(f.createdAt)}${audioSub}</div>
           <div class="file-tags">${tags}</div>
           ${f.errorMsg ? `<div class="file-error" data-file-error="${f.id}">${esc(f.errorMsg)}</div>` : ''}
         </td>
@@ -995,7 +1155,7 @@
           <button class="btn sm ghost" data-act="preview-file" data-id="${f.id}">预览</button>
           ${canManageFile ? `<button class="btn sm ${running ? '' : 'primary'}" data-act="parse-file" data-id="${f.id}"
             ${running || !canParse ? 'disabled' : ''} title="${esc(parseHint)}">
-            ${f.parseStatus === 'SUCCESS' ? '重新整理' : '整理'}
+            ${parseBtnText}
           </button>
           <button class="btn sm ghost" data-act="edit-file-tags" data-id="${f.id}">标签</button>
           <button class="btn sm danger" data-act="delete-file" data-id="${f.id}">删除</button>` : ''}
@@ -1024,7 +1184,7 @@
       ${rows ? `<div class="table-card"><table>
         <thead><tr><th>${canManageFiles ? '<input type="checkbox" id="fileSelectAll" title="全选">' : ''}</th><th>文件</th><th>大小</th><th>整理状态</th><th>操作</th></tr></thead>
         <tbody>${rows}</tbody></table></div>`
-        : '<div class="empty">还没有文件。上传录音或 txt 文字稿后，可勾选多个文件点「批量整理纪要」。</div>'}
+        : '<div class="empty">还没有文件。上传录音或 txt 文字稿后，可在列表中确认转写并整理，或勾选多个文件点「批量整理纪要」。</div>'}
       <div class="upload-progress" id="uploadProgress" style="display:none">
         <div class="row"><b id="uploadText">0%</b><span class="muted">正在上传…</span></div>
         <div class="bar"><i id="uploadBar"></i></div>
@@ -1068,45 +1228,155 @@
     };
   }
 
-  async function doUploadFiles(files) {
+  const DUP_BADGE_MAP = {
+    SAME_CONTENT_IN_MEETING: { label: '内容完全相同', cls: 'is-content' },
+    SAME_NAME_IN_MEETING: { label: '同名文件', cls: 'is-name' },
+    SAME_CONTENT_OTHER_MEETING: { label: '其他会议重复', cls: 'is-cross' },
+    DUPLICATE_IN_BATCH: { label: '本次选择重复', cls: 'is-batch' }
+  };
+
+  async function computeFileHash(file) {
+    if (!file || !window.crypto || !window.crypto.subtle) return null;
+    try {
+      const name = String(file.name || '').toLowerCase();
+      let buffer;
+      if (name.endsWith('.txt') || name.endsWith('.md')) {
+        let text = await file.text();
+        while (text.startsWith('\uFEFF')) text = text.slice(1);
+        const normalized = text.replace(/\r\n?/g, '\n').trim();
+        buffer = normalized
+          ? new TextEncoder().encode(normalized).buffer
+          : await file.arrayBuffer();
+      } else {
+        if (file.size > 150 * 1024 * 1024) return null;
+        buffer = await file.arrayBuffer();
+      }
+      const digest = await window.crypto.subtle.digest('SHA-256', buffer);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    } catch {
+      return null;
+    }
+  }
+
+  async function checkUploadDuplicates(meetingId, files) {
+    try {
+      const candidates = await Promise.all(files.map(async (f) => ({
+        originalName: f.name,
+        fileSize: f.size,
+        contentHash: await computeFileHash(f)
+      })));
+      return await api('/api/file/check-duplicate?meetingId=' + meetingId + '&operatorId=' + user.id, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ files: candidates })
+      });
+    } catch {
+      // 预查重失败不阻断，后续正式上传由服务端 409 兜底拦截
+      return null;
+    }
+  }
+
+  function openDuplicateUploadModal(files, check) {
+    const dups = (check && check.duplicates) || [];
+    const dupIdx = new Set(dups.map((d) => Number(d.index)));
+    const nonDupFiles = files.filter((_, idx) => !dupIdx.has(idx));
+    const listHtml = dups.map((d) => {
+      const meta = DUP_BADGE_MAP[d.matchType] || { label: '疑似重复', cls: 'is-name' };
+      const catLabel = d.category === 'TEXT' ? '文字稿' : '录音';
+      const timeHtml = d.existingCreatedAt ? `<div class="dup-meta">已上传时间：${esc(d.existingCreatedAt)}</div>` : '';
+      return `
+        <div class="dup-item">
+          <div class="dup-item-head">
+            <span class="dup-name">${esc(d.fileName || '')}</span>
+            <span class="chip">${catLabel}</span>
+            <span class="dup-badge ${meta.cls}">${meta.label}</span>
+          </div>
+          <div class="dup-reason">${esc(d.reason || '检测到重复文件')}</div>
+          ${timeHtml}
+        </div>`;
+    }).join('');
+
+    const bodyHtml = `
+      <div class="dup-banner">
+        检测到 <b>${dups.length}</b> 个文件与已有录音或文字稿重复。继续上传会额外保留一份副本；如需覆盖提醒继续提交，可点击「强制上传」。
+      </div>
+      <div class="dup-list">${listHtml}</div>`;
+    const extraFootHtml = nonDupFiles.length > 0
+      ? `<button type="button" class="btn ghost" id="dupUploadUnique">仅上传非重复（${nonDupFiles.length} 个）</button>`
+      : '';
+
+    modal('检测到重复文件', bodyHtml, () => {
+      void doUploadFiles(files, true);
+    }, '强制上传', false, extraFootHtml);
+
+    const uniqueBtn = $('#dupUploadUnique');
+    if (uniqueBtn) {
+      uniqueBtn.onclick = () => {
+        closeModal();
+        void doUploadFiles(nonDupFiles, false);
+      };
+    }
+  }
+
+  function hideUploadProgress() {
+    const box = $('#uploadProgress');
+    if (!box) return;
+    box.style.display = 'none';
+  }
+
+  async function doUploadFiles(files, force = false) {
     const meeting = state.meeting;
     if (!meeting) return;
     const canBatch = ['FINISHED', 'MINUTES_PENDING'].includes(meeting.status);
     try {
-      showUploadProgress(0);
-      const r = await uploadFiles(meeting.id, files);
-      toast('已上传 ' + r.count + ' 个文件');
-      const uploadedIds = (r.ids || []).map(Number);
-      const autoParse = canBatch && uploadedIds.length === 1;
-      await openMeeting(meeting.id);
-      if (autoParse) {
-        await doParseFile(uploadedIds[0], true);
-      } else if (uploadedIds.length > 1) {
-        // 多文件上传后直接进入批量预检，并把刚上传的文件预选好，少一次手动勾选
-        setFileSelection(uploadedIds);
-        if (canBatch) {
-          await openBatchParseModal(uploadedIds);
-        } else {
-          toast('已预选刚上传的 ' + uploadedIds.length + ' 个文件；结束会议后可批量整理');
+      if (!force) {
+        const dupCheck = await checkUploadDuplicates(meeting.id, files);
+        if (dupCheck && dupCheck.hasDuplicates) {
+          openDuplicateUploadModal(files, dupCheck);
+          return;
         }
-      } else if (uploadedIds.length === 1) {
+      }
+      showUploadProgress(0);
+      const r = await uploadFiles(meeting.id, files, force);
+      const uploadedIds = (r.ids || []).map(Number);
+      await openMeeting(meeting.id);
+      if (uploadedIds.length > 0) {
         setFileSelection(uploadedIds);
-        toast('文件已就绪；结束会议后可点「整理」生成纪要');
+      }
+      const uploadedFiles = uploadedIds
+        .map((fid) => (state.meetingFiles || []).find((x) => Number(x.id) === fid))
+        .filter(Boolean);
+      const hasAudio = uploadedFiles.some((x) => x.category === 'AUDIO');
+      const prefix = (force ? '已强制上传 ' : '已上传 ') + r.count + ' 个文件';
+      if (!canBatch) {
+        toast(prefix + '；结束会议后可手动确认转写并整理纪要');
+      } else if (hasAudio && uploadedIds.length > 1) {
+        toast(prefix + '（未自动转写）；请点击「批量整理纪要」或单条「转写并整理」确认');
+      } else if (hasAudio) {
+        toast(prefix + '（未自动转写）；请在列表中点击「转写并整理」确认后再调用 ASR');
       } else {
-        toast('文件已就绪；结束会议后可点「整理」生成纪要');
+        toast(prefix + '；可在列表中点击「整理」或「批量整理纪要」生成纪要');
       }
     } catch (e) {
+      if (e && e.duplicateCheck && e.duplicateCheck.hasDuplicates) {
+        hideUploadProgress();
+        openDuplicateUploadModal(files, e.duplicateCheck);
+        return;
+      }
       toast(friendlyError(e), 'err');
-      showUploadRetry(files);
+      showUploadRetry(files, force);
     }
   }
 
-  function uploadFiles(meetingId, files) {
+  function uploadFiles(meetingId, files, force = false) {
     return new Promise((resolve, reject) => {
       const fd = new FormData();
       files.forEach((f) => fd.append('files', f));
       const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/api/file/upload?meetingId=' + meetingId + '&uploadedBy=' + user.id);
+      xhr.open('POST', '/api/file/upload?meetingId=' + meetingId + '&uploadedBy=' + user.id
+        + '&force=' + (force ? 'true' : 'false'));
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) {
           showUploadProgress(Math.round(e.loaded * 100 / e.total));
@@ -1116,7 +1386,11 @@
         try {
           const json = JSON.parse(xhr.responseText);
           if (!json || json.code !== 0) {
-            reject(new Error(json && json.message ? json.message : '上传失败'));
+            const err = new Error(json && json.message ? json.message : '上传失败');
+            if (json && json.code === 409 && json.data && json.data.hasDuplicates) {
+              err.duplicateCheck = json.data;
+            }
+            reject(err);
           } else {
             resolve(json.data);
           }
@@ -1139,17 +1413,17 @@
     if (text) text.textContent = percent + '%';
   }
 
-  function showUploadRetry(files) {
+  function showUploadRetry(files, force = false) {
     const box = $('#uploadProgress');
     if (!box) return;
     box.style.display = 'block';
     box.innerHTML = `<div class="row"><b class="err-text">上传失败</b>
       <button class="btn sm" id="uploadRetry">重试</button></div>`;
     const btn = $('#uploadRetry');
-    if (btn) btn.onclick = () => doUploadFiles(files);
+    if (btn) btn.onclick = () => doUploadFiles(files, force);
   }
 
-  async function doParseFile(fileId, silent) {
+  async function executeParseFile(fileId, silent) {
     try {
       if (!silent) toast('正在创建整理任务…');
       const task = await api('/api/file/' + fileId + '/parse?operatorId=' + user.id, { method: 'POST' });
@@ -1158,6 +1432,44 @@
     } catch (e) {
       toast(friendlyError(e), 'err');
     }
+  }
+
+  async function openSingleParseConfirmModal(fileId, opts = {}) {
+    if (!state.meeting) return;
+    let data;
+    try {
+      data = await api('/api/file/batch-precheck?meetingId=' + state.meeting.id
+        + '&operatorId=' + user.id + '&fileIds=' + fileId);
+    } catch (e) {
+      toast(friendlyError(e), 'err');
+      return;
+    }
+    const needAsr = Number(data.pendingAudioCount || 0) > 0 || Number(data.estimatedAsrSeconds || 0) > 0;
+    const title = needAsr
+      ? (opts.fromUpload ? '文件已上传 · 确认 ASR 转写'
+        : (opts.fromRecording ? '录音已保存 · 确认 ASR 转写' : '确认 ASR 转写并整理'))
+      : '确认整理纪要';
+    const okText = needAsr ? '确认转写并整理' : '开始整理';
+    const cancelText = needAsr ? '暂不转写' : '取消';
+    modal(title, renderBatchPrecheckHtml(data, opts), async () => {
+      if (!data.canStart) {
+        throw new Error(data.blockReason || '当前条件不满足，无法开始');
+      }
+      await executeParseFile(fileId, false);
+    }, okText, false, '', cancelText);
+    if (!data.canStart) {
+      const ok = $('#mOk');
+      if (ok) ok.disabled = true;
+    }
+  }
+
+  async function doParseFile(fileId, silent) {
+    const f = (state.meetingFiles || []).find((x) => Number(x.id) === Number(fileId));
+    if (f && f.category === 'AUDIO') {
+      await openSingleParseConfirmModal(fileId);
+      return;
+    }
+    await executeParseFile(fileId, silent);
   }
 
   /* ================= 文件预览 ================= */
@@ -1180,7 +1492,7 @@
           </div>
           ${isAudio ? `<audio id="previewAudio" class="preview-audio" controls preload="metadata"
             src="/api/file/${f.id}/preview"></audio>` : ''}
-          <div class="preview-text-head">${isAudio ? '对应文字稿' : '文件内容'}</div>
+          <div class="preview-text-head" id="previewTextHead">${isAudio ? '对应文字稿' : '文件内容'}</div>
           <div class="preview-text" id="previewText">加载中…</div>
           <div class="preview-foot">
             <span class="muted">${isAudio
@@ -1206,6 +1518,10 @@
       const data = await api('/api/file/' + f.id + '/text');
       const box = $('#previewText');
       if (!box) return;
+      const head = $('#previewTextHead');
+      if (head && isAudio && data.asrModel) {
+        head.textContent = '对应文字稿 · 转写模型：' + data.asrModel;
+      }
       const audio = $('#previewAudio');
       if (isAudio && Array.isArray(data.segments) && data.segments.length) {
         box.classList.add('has-segments');
@@ -1338,22 +1654,21 @@
     const fd = new FormData();
     fd.append('files', blob, name);
     try {
-      const res = await fetch('/api/file/upload?meetingId=' + meetingId + '&uploadedBy=' + user.id, {
+      const res = await fetch('/api/file/upload?meetingId=' + meetingId + '&uploadedBy=' + user.id + '&force=true', {
         method: 'POST',
         body: fd
       });
       const json = await res.json();
       if (!json || json.code !== 0) throw new Error((json && json.message) || '上传失败');
       const fileId = json.data.ids[0];
-      toast('录音已保存：' + name);
       if (state.meeting && Number(state.meeting.id) === Number(meetingId)) {
         await openMeeting(meetingId);
+        if (fileId != null) setFileSelection([Number(fileId)]);
       }
-      if (['FINISHED', 'MINUTES_PENDING'].includes(state.meeting && state.meeting.status)) {
-        modal('录音已保存', '是否立即用这段录音整理会议纪要？', async () => {
-          await doParseFile(fileId, false);
-        }, '立即整理');
-      }
+      const canParseNow = ['FINISHED', 'MINUTES_PENDING'].includes(state.meeting && state.meeting.status);
+      toast('录音已保存：' + name + (canParseNow
+        ? '（未自动转写，请在文件列表点击「转写并整理」确认）'
+        : '（未自动转写，结束会议后可确认转写并整理）'));
     } catch (e) {
       toast('录音上传失败：' + e.message, 'err');
     }
@@ -1404,7 +1719,7 @@
     return $$('#fileCard input[data-file-id]:checked').map((x) => Number(x.dataset.fileId));
   }
 
-  async function openBatchParseModal(presetIds) {
+  async function openBatchParseModal(presetIds, opts = {}) {
     if (!state.meeting) return;
     const ids = (presetIds && presetIds.length ? presetIds : selectedFileIds()).map(Number);
     if (!ids.length) {
@@ -1419,7 +1734,11 @@
       toast(friendlyError(e), 'err');
       return;
     }
-    modal('批量整理纪要', renderBatchPrecheckHtml(data), async () => {
+    const needAsr = Number(data.pendingAudioCount || 0) > 0 || Number(data.estimatedAsrSeconds || 0) > 0;
+    const title = needAsr && opts.fromUpload ? '文件已上传 · 确认批量转写与整理' : '批量整理纪要';
+    const okText = needAsr ? '确认转写并生成' : '开始生成';
+    const cancelText = needAsr ? '暂不转写' : '取消';
+    modal(title, renderBatchPrecheckHtml(data, opts), async () => {
       if (!data.canStart) {
         throw new Error(data.blockReason || '当前条件不满足，无法开始');
       }
@@ -1428,17 +1747,22 @@
         + '&operatorId=' + user.id, { method: 'POST', body: { fileIds: eligibleIds } });
       trackTask(task, state.meeting ? state.meeting.title : '');
       toast('已创建批量整理任务，可在右下角查看进度');
-    }, '开始生成');
+    }, okText, false, '', cancelText);
     if (!data.canStart) {
       const ok = $('#mOk');
       if (ok) ok.disabled = true;
     }
   }
 
-  function renderBatchPrecheckHtml(data) {
+  function renderBatchPrecheckHtml(data, opts = {}) {
     const eligible = data.eligibleFiles || [];
     const unavailable = data.unavailableFiles || [];
     const warnings = data.warnings || [];
+    const needAsr = Number(data.pendingAudioCount || 0) > 0 || Number(data.estimatedAsrSeconds || 0) > 0;
+    const hasAudio = eligible.some((f) => f.category === 'AUDIO');
+    const asrNotice = needAsr
+      ? `<div class="batch-warnings">${opts.fromUpload ? '文件已上传，尚未调用 ASR 转写。' : (opts.fromRecording ? '录音已保存，尚未调用 ASR 转写。' : '本次包含未转写录音，')}确认后将调用当前 ASR 引擎进行语音转写并继续整理纪要；暂不转写请点「暂不转写」。</div>`
+      : (hasAudio ? '<div class="batch-warnings">所选录音已有转写文本，本次将直接复用，免重复调用 ASR。</div>' : '');
     const eligibleHtml = eligible.length ? eligible.map((f) => `
       <div class="batch-file">
         <span class="batch-file-name">${esc(f.originalName)}</span>
@@ -1454,12 +1778,14 @@
         </div>`).join('')}
       </div>` : '';
     return `
+      ${asrNotice}
       <div class="batch-summary">
         <div><b>${data.totalSelected}</b><span>文件</span></div>
         <div><b>${esc(data.totalSizeText || '—')}</b><span>总大小</span></div>
         <div><b>${esc(data.audioDurationText || '—')}</b><span>音频时长</span></div>
         <div><b>${esc(data.estimatedText || '—')}</b><span>预计耗时</span></div>
       </div>
+      ${data.engineSummary ? `<div class="batch-est-detail">当前引擎：<b>${esc(data.engineSummary)}</b> ｜ ① ASR：<b>${esc(data.estimatedAsrText || '—')}</b> ｜ ② 转待办：<b>${esc(data.estimatedLlmText || '—')}</b></div>` : ''}
       ${data.canStart ? '' : `<div class="batch-block">${esc(data.blockReason || '当前条件不满足，无法开始')}</div>`}
       ${warnings.length ? `<div class="batch-warnings">${warnings.map((w) => `<div>提示：${esc(w)}</div>`).join('')}</div>` : ''}
       <div class="batch-list-title">将纳入本次纪要 <span class="muted">${eligible.length} 个</span></div>
@@ -1515,7 +1841,8 @@
               </div>
               <div class="actionbar">${actions}</div>
               <div class="ai-progress" id="aiProgress" style="display:none">
-                <div class="row"><b id="aiStageText">排队中</b><span id="aiPercent">0%</span></div>
+                <div class="row"><b id="aiStageText">排队中</b><span id="aiPercent">0.0%</span></div>
+                <div class="phase-steps" id="aiPhases"></div>
                 <div class="bar"><i id="aiBar"></i></div>
                 <div class="ai-stage" id="aiHint">正在准备…</div>
                 <div class="ai-engine" id="aiEngine"></div>
@@ -1525,14 +1852,15 @@
             ${sectionCard('待办', todoHtml, 'sec-todos')}
             ${sectionCard('转写全文', `
               <details class="transcript-card">
-                <summary class="card-head"><h3>转写全文</h3><span class="muted">${m.hasTranscript ? '来源：' + (m.audioName ? 'ASR' : '手工录入') : '点击展开'}</span></summary>
+                <summary class="card-head"><h3>转写全文</h3><span class="muted" id="transcriptMeta">${m.hasTranscript ? '来源：' + transcriptSourceLabel(m.transcriptSource, m.audioName) + (m.transcriptModel ? ' · ' + esc(m.transcriptModel) : '') : '点击展开'}</span></summary>
                 ${m.hasTranscript
                   ? '<pre class="transcript" id="transcriptBox">加载中…</pre>'
-                  : '<div class="empty">还没有转写文本。上传录音后自动整理，或直接上传 txt 文字稿。</div>'}
+                  : '<div class="empty">还没有转写文本。上传录音后请确认转写并整理，或直接上传 txt/md 文字稿。</div>'}
               </details>`, 'sec-transcript')}
           </div>
           <aside class="page-side">
             <div class="side-card">
+              <div class="side-ai-card" id="detailAiEngine" hidden></div>
               <h4>下一步</h4>
               ${main ? `<div class="side-note"><b>ACTION</b>${esc(main.label)}<br><span class="muted">${esc(main.hint)}</span></div>`
                 : '<div class="side-note"><b>—</b>当前没有需要你处理的动作。</div>'}
@@ -1594,7 +1922,7 @@
       if (m.hasTranscript || m.hasAudio) {
         return { label: '整理纪要', act: 'gen-ai', hint: '已有录音或转写，可直接整理出草稿' };
       }
-      return { label: '上传录音并整理', act: 'upload-files', hint: '上传录音或文字稿后自动整理纪要' };
+      return { label: '上传录音/文字稿', act: 'upload-files', hint: '上传录音或文字稿后，确认转写再生成纪要' };
     }
     if (minutes.confirmStatus === 'DRAFT') {
       if (!canEditMinutes(m, minutes)) return null;
@@ -1976,11 +2304,22 @@
     window.addEventListener('resize', closeTodoMore);
   }
 
+  function transcriptSourceLabel(source, audioName) {
+    if (source === 'ASR') return '语音转写';
+    if (source === 'MANUAL') return '文字稿';
+    return audioName ? '语音转写' : '手工录入';
+  }
+
   async function loadTranscript(id) {
     try {
       const data = await api('/api/meeting/' + id + '/transcript');
       const box = $('#transcriptBox');
       if (box) box.textContent = data.transcript || '（空）';
+      const meta = $('#transcriptMeta');
+      if (meta && data.transcript) {
+        const label = transcriptSourceLabel(data.source, state.meeting && state.meeting.audioName);
+        meta.textContent = '来源：' + label + (data.asrModel ? ' · ' + data.asrModel : '') + ' · ' + data.transcript.length + ' 字';
+      }
     } catch (e) {
       const box = $('#transcriptBox');
       if (box) box.textContent = '加载失败：' + e.message;
@@ -2003,6 +2342,24 @@
       if (existing && isAiRunning(existing.status)) {
         trackTask(existing, state.meeting ? state.meeting.title : '');
         toast('已有任务在后台执行，可在右下角查看进度');
+        return;
+      }
+      const m = state.meeting;
+      if (m && Number(m.id) === Number(id) && !m.hasTranscript && m.hasAudio) {
+        const engine = asrEngineLabel(state.aiStatus);
+        const model = state.aiStatus && state.aiStatus.asrModel ? `（${state.aiStatus.asrModel}）` : '';
+        modal(
+          '确认 ASR 转写并整理',
+          `<div class="confirm-body">当前会议尚无转写文本，确认后将调用 <b>${esc(engine)}${esc(model)}</b> 对录音「${esc(m.audioName || '会议录音')}」进行语音转写，并生成纪要草稿。</div>`,
+          async () => {
+            const task = await api('/api/ai/task?meetingId=' + id + '&operatorId=' + user.id, { method: 'POST' });
+            trackTask(task, state.meeting ? state.meeting.title : '');
+          },
+          '确认转写并整理',
+          false,
+          '',
+          '暂不转写'
+        );
         return;
       }
       const task = await api('/api/ai/task?meetingId=' + id + '&operatorId=' + user.id, { method: 'POST' });
@@ -2034,14 +2391,109 @@
     }
   }
 
-  function showAiProgress(progress, stage, hint) {
+  function showAiProgress(progress, stage, hint, task) {
     const box = $('#aiProgress');
     if (!box) return;
     box.style.display = 'block';
-    $('#aiBar').style.width = Math.max(2, progress) + '%';
-    $('#aiPercent').textContent = progress + '%';
+    const pct = Number(progress || 0);
+    const pctText = pct >= 100 ? '100%' : pct.toFixed(1) + '%';
+    $('#aiBar').style.width = Math.max(2, Math.min(100, pct)) + '%';
+    $('#aiPercent').textContent = pctText;
     $('#aiStageText').textContent = STAGES[stage] || stage || '处理中';
     $('#aiHint').textContent = hint || '';
+    const phasesEl = $('#aiPhases');
+    if (phasesEl) {
+      phasesEl.innerHTML = task ? renderPhasePillsHtml(task) : '';
+    }
+  }
+
+  function formatCostSec(ms) {
+    if (ms == null || Number.isNaN(Number(ms))) return '—';
+    const sec = Math.max(0, Number(ms) / 1000);
+    if (sec < 60) return sec.toFixed(1) + 's';
+    const m = Math.floor(sec / 60);
+    const rest = sec - m * 60;
+    return m + '分' + rest.toFixed(1) + '秒';
+  }
+
+  function isAsrPhase(task) {
+    const st = task && task.stage;
+    const status = task && task.status;
+    return status === 'QUEUED' || status === 'TRANSCRIBING' || st === 'QUEUED' || st === 'TRANSCRIBE';
+  }
+
+  function initTaskClock(item) {
+    const now = Date.now();
+    const raw = Number(item.progress || 0);
+    if (item._anchorRaw == null || raw !== item._anchorRaw) {
+      item._anchorRaw = raw;
+      item._anchorTime = now;
+    }
+    if (item._phase1Start == null) item._phase1Start = now;
+    if (!isAsrPhase(item) && item._phase2Start == null) item._phase2Start = now;
+  }
+
+  function computeDisplayProgress(task) {
+    if (!task) return 0;
+    if (task.status === 'SUCCESS' || task.status === 'PARTIAL_SUCCESS') {
+      task._displayProgress = 100;
+      return 100;
+    }
+    const raw = Math.max(0, Math.min(99.9, Number(task.progress || 0)));
+    if (!isAiRunning(task.status)) return raw;
+    initTaskClock(task);
+    const asrPhase = isAsrPhase(task);
+    const stageCap = asrPhase ? Math.max(raw, 43.9) : Math.max(raw, 98.8);
+    const span = Math.min(asrPhase ? 18 : 16, Math.max(0, stageCap - raw));
+    const elapsedSec = Math.max(0, (Date.now() - (task._anchorTime || Date.now())) / 1000);
+    const smoothAdd = span * (1 - Math.exp(-elapsedSec / 6.0));
+    const candidate = Math.min(stageCap, raw + smoothAdd);
+    const prev = Number(task._displayProgress || 0);
+    const next = Math.max(prev, Math.max(raw, candidate));
+    task._displayProgress = Number(next.toFixed(1));
+    return task._displayProgress;
+  }
+
+  function resolvePhaseCosts(task) {
+    const now = Date.now();
+    const running = isAiRunning(task.status);
+    const asrPhase = running && isAsrPhase(task);
+    let asrMs = task.asrCostMs;
+    let llmMs = task.llmCostMs;
+    if (asrMs == null && asrPhase && task._phase1Start) {
+      asrMs = now - task._phase1Start;
+    }
+    if (llmMs == null && running && !asrPhase && task._phase2Start) {
+      llmMs = now - task._phase2Start;
+    }
+    const totalMs = task.costMs != null
+      ? task.costMs
+      : ((asrMs != null || llmMs != null) ? ((asrMs || 0) + (llmMs || 0)) : null);
+    return { asrMs, llmMs, totalMs, asrPhase, running };
+  }
+
+  function renderPhasePillsHtml(task) {
+    const running = isAiRunning(task.status);
+    const done = task.status === 'SUCCESS' || task.status === 'PARTIAL_SUCCESS';
+    const asrPhase = isAsrPhase(task);
+    const { asrMs, llmMs } = resolvePhaseCosts(task);
+
+    const p1Cls = done || (running && !asrPhase) || task.asrCostMs != null
+      ? 'done'
+      : (running && asrPhase ? 'active' : '');
+    const p2Cls = done
+      ? 'done'
+      : (running && !asrPhase ? 'active' : '');
+
+    const p1Time = p1Cls === 'done'
+      ? (asrMs === 0 ? '免转写' : formatCostSec(asrMs))
+      : (p1Cls === 'active' && asrMs != null ? formatCostSec(asrMs) : '待开始');
+    const p2Time = p2Cls === 'done'
+      ? formatCostSec(llmMs)
+      : (p2Cls === 'active' && llmMs != null ? formatCostSec(llmMs) : '待 ASR');
+
+    return `<span class="phase-pill ${p1Cls}">① ASR 转写 <em>${esc(p1Time)}</em></span>`
+      + `<span class="phase-pill ${p2Cls}">② 转待办 <em>${esc(p2Time)}</em></span>`;
   }
 
   /* ================= 全局任务中心 =================
@@ -2069,6 +2521,10 @@
       progress: task.progress != null ? task.progress : (item.progress || 0),
       errorMsg: task.errorMsg != null ? task.errorMsg : item.errorMsg,
       costMs: task.costMs != null ? task.costMs : item.costMs,
+      asrCostMs: task.asrCostMs != null ? task.asrCostMs : item.asrCostMs,
+      llmCostMs: task.llmCostMs != null ? task.llmCostMs : item.llmCostMs,
+      model: task.model || item.model || '',
+      asrModel: task.asrModel || item.asrModel || '',
       batchTotal: task.batchTotal != null ? task.batchTotal : (item.batchTotal || 0),
       batchSucceeded: task.batchSucceeded != null ? task.batchSucceeded : (item.batchSucceeded || 0),
       batchFailed: task.batchFailed != null ? task.batchFailed : (item.batchFailed || 0),
@@ -2076,6 +2532,7 @@
       items: task.items || item.items || null,
       failures: 0
     });
+    if (isAiRunning(item.status)) initTaskClock(item);
     if (!isAiRunning(item.status)) scheduleTaskDismiss(item);
     renderTaskDock();
     syncFileCard(item);
@@ -2085,15 +2542,31 @@
   }
 
   function ensureTaskPoller() {
-    if (state.taskTimer) return;
-    state.taskTimer = setInterval(pollTrackedTasks, 2000);
-    pollTrackedTasks();
+    if (!state.taskTimer) {
+      state.taskTimer = setInterval(pollTrackedTasks, 1000);
+      pollTrackedTasks();
+    }
+    if (!state.smoothTimer) {
+      state.smoothTimer = setInterval(() => {
+        const active = Array.from(state.tasks.values()).filter((t) => isAiRunning(t.status));
+        if (!active.length) {
+          stopTaskPoller();
+          return;
+        }
+        renderTaskDock();
+        active.forEach((t) => syncDetailProgress(t));
+      }, 500);
+    }
   }
 
   function stopTaskPoller() {
     if (state.taskTimer) {
       clearInterval(state.taskTimer);
       state.taskTimer = null;
+    }
+    if (state.smoothTimer) {
+      clearInterval(state.smoothTimer);
+      state.smoothTimer = null;
     }
   }
 
@@ -2115,12 +2588,17 @@
         t.progress = data.progress == null ? 0 : data.progress;
         t.errorMsg = data.errorMsg;
         t.costMs = data.costMs;
+        t.asrCostMs = data.asrCostMs;
+        t.llmCostMs = data.llmCostMs;
+        if (data.model) t.model = data.model;
+        if (data.asrModel) t.asrModel = data.asrModel;
         t.batchTotal = data.batchTotal == null ? t.batchTotal : data.batchTotal;
         t.batchSucceeded = data.batchSucceeded == null ? t.batchSucceeded : data.batchSucceeded;
         t.batchFailed = data.batchFailed == null ? t.batchFailed : data.batchFailed;
         t.currentFile = data.currentFile == null ? t.currentFile : data.currentFile;
         t.items = data.items || t.items;
         if (data.meetingTitle) t.meetingTitle = data.meetingTitle;
+        if (isAiRunning(t.status)) initTaskClock(t);
         changed = true;
         if (!isAiRunning(t.status)) onTaskSettled(t, previous);
         syncFileCard(t);
@@ -2145,12 +2623,18 @@
 
   function onTaskSettled(t, previous) {
     if (previous === t.status) return;
+    const timingSuffix = t.costMs != null
+      ? '（总用时 ' + formatCostSec(t.costMs)
+        + (t.asrCostMs != null ? '：ASR ' + formatCostSec(t.asrCostMs) : '')
+        + (t.llmCostMs != null ? ' + 转待办 ' + formatCostSec(t.llmCostMs) : '')
+        + (t.asrModel ? ' · 转写：' + t.asrModel : '') + '）'
+      : '';
     if (t.status === 'SUCCESS') {
-      toast(t.batchTotal > 0
+      toast((t.batchTotal > 0
         ? '「' + taskTitle(t) + '」批量整理完成'
-        : '「' + taskTitle(t) + '」整理完成');
+        : '「' + taskTitle(t) + '」整理完成') + timingSuffix);
     } else if (t.status === 'PARTIAL_SUCCESS') {
-      toast('「' + taskTitle(t) + '」部分完成：' + (t.batchFailed || 0) + ' 个文件失败，已整理出草稿');
+      toast('「' + taskTitle(t) + '」部分完成：' + (t.batchFailed || 0) + ' 个文件失败，已整理出草稿' + timingSuffix);
     } else if (t.status === 'FAILED') {
       toast('「' + taskTitle(t) + '」整理失败：' + String(t.errorMsg || '未知错误').slice(0, 80), 'err');
     }
@@ -2210,16 +2694,23 @@
         + (t.batchFailed ? '，' + t.batchFailed + ' 个失败' : '')
         + (t.currentFile ? ' · 当前 ' + t.currentFile : '')
       : '';
+    const { asrMs, llmMs, totalMs } = resolvePhaseCosts(t);
+    const doneTiming = totalMs != null
+      ? '（ASR ' + formatCostSec(asrMs) + ' · 转待办 ' + formatCostSec(llmMs) + ' · 总用时 ' + formatCostSec(totalMs)
+        + (t.asrModel ? ' · 转写模型：' + t.asrModel : '') + '）'
+      : '';
     if (isAiRunning(t.status)) {
-      showAiProgress(t.progress || 0, t.stage || t.status,
-        batchHint || ('状态：' + t.status + (t.costMs ? ' · 已耗时 ' + (t.costMs / 1000).toFixed(1) + 's' : '')));
+      const displayPct = computeDisplayProgress(t);
+      const runningTiming = totalMs != null ? ' · 已用时 ' + formatCostSec(totalMs) : '';
+      showAiProgress(displayPct, t.stage || t.status,
+        (batchHint || ('当前阶段：' + (STAGES[t.stage || t.status] || t.status))) + runningTiming, t);
     } else if (t.status === 'SUCCESS') {
-      showAiProgress(100, 'DONE', batchHint ? batchHint + ' · 已生成统一纪要草稿' : '生成完成，纪要草稿已更新');
+      showAiProgress(100, 'DONE', (batchHint ? batchHint + ' · 已生成统一纪要草稿' : '生成完成，纪要草稿已更新') + doneTiming, t);
     } else if (t.status === 'PARTIAL_SUCCESS') {
-      showAiProgress(t.progress || 100, 'FAILED',
-        batchHint + ' · 缺失文件未纳入，请在纪要草稿中核对');
+      showAiProgress(100, 'FAILED',
+        batchHint + ' · 缺失文件未纳入，请在纪要草稿中核对' + doneTiming, t);
     } else if (t.status === 'FAILED') {
-      showAiProgress(t.progress || 0, 'FAILED', '失败：' + (t.errorMsg || '未知错误'));
+      showAiProgress(t.progress || 0, 'FAILED', '失败：' + (t.errorMsg || '未知错误'), t);
     }
   }
 
@@ -2271,7 +2762,9 @@
         <button class="task-close" data-act="task-dismiss" title="关闭" hidden>×</button>
       </div>
       <div class="task-meta"></div>
+      <div class="task-phases"></div>
       <div class="task-bar"><i></i></div>
+      <div class="task-timing" hidden></div>
       <div class="task-error" hidden></div>
       <div class="task-actions" hidden>
         <button type="button" class="btn sm" data-act="task-retry">重试</button>
@@ -2283,23 +2776,25 @@
   function updateTaskCard(card, task) {
     const running = isAiRunning(task.status);
     const partial = task.status === 'PARTIAL_SUCCESS';
-    const percent = (task.status === 'SUCCESS' || partial) ? 100 : Math.min(100, task.progress || 0);
+    const done = task.status === 'SUCCESS' || partial;
+    const percent = computeDisplayProgress(task);
+    const pctText = percent >= 100 ? '100%' : percent.toFixed(1) + '%';
     const stageText = task.stage ? (STAGES[task.stage] || task.stage) : (STAGES[task.status] || task.status);
     const cls = task.status === 'SUCCESS' ? 'ok' : (task.status === 'FAILED' ? 'bad' : (partial ? 'warn' : 'run'));
     const modelSuffix = task.model ? ' · ' + task.model : '';
 
     let meta;
     if (running) {
-      meta = stageText + ' · ' + percent + '%' + modelSuffix;
+      meta = stageText + ' · ' + pctText + modelSuffix;
       if (task.batchTotal > 0) {
-        const done = (task.batchSucceeded || 0) + (task.batchFailed || 0);
-        meta += ' · ' + done + '/' + task.batchTotal + ' 文件';
+        const doneFiles = (task.batchSucceeded || 0) + (task.batchFailed || 0);
+        meta += ' · ' + doneFiles + '/' + task.batchTotal + ' 文件';
         if (task.currentFile) meta += ' · ' + task.currentFile;
       }
     } else if (task.status === 'SUCCESS') {
       meta = task.batchTotal > 0
-        ? '批量完成 ' + task.batchSucceeded + '/' + task.batchTotal + ' 个文件，点击查看结果'
-        : '整理完成，点击查看草稿';
+        ? '批量完成 ' + task.batchSucceeded + '/' + task.batchTotal + ' 个文件 · 点击查看结果'
+        : '整理完成 · 点击查看草稿';
       meta += modelSuffix;
     } else if (partial) {
       meta = '部分完成 ' + task.batchSucceeded + '/' + task.batchTotal + '，' + task.batchFailed + ' 个文件失败' + modelSuffix;
@@ -2319,9 +2814,32 @@
     if (metaNode.textContent !== meta) metaNode.textContent = meta;
     metaNode.title = task.currentFile || '';
 
+    const phasesNode = card.querySelector('.task-phases');
+    if (phasesNode) {
+      const phasesHtml = renderPhasePillsHtml(task);
+      if (phasesNode.innerHTML !== phasesHtml) phasesNode.innerHTML = phasesHtml;
+    }
+
     const bar = card.querySelector('.task-bar i');
-    const width = Math.max(2, percent) + '%';
+    const width = Math.max(2, Math.min(100, percent)) + '%';
     if (bar.style.width !== width) bar.style.width = width;
+
+    const timingNode = card.querySelector('.task-timing');
+    if (timingNode) {
+      if (done) {
+        const { asrMs, llmMs, totalMs } = resolvePhaseCosts(task);
+        const timingHtml = `
+          <span>ASR 用时 <b>${esc(asrMs === 0 ? '0.0s' : formatCostSec(asrMs))}</b></span>
+          <span>转待办用时 <b>${esc(formatCostSec(llmMs))}</b></span>
+          <span>总用时 <b>${esc(formatCostSec(totalMs))}</b></span>`
+          + (task.asrModel ? `<span class="task-timing-model">转写模型 <b>${esc(task.asrModel)}</b></span>` : '');
+        if (timingNode.innerHTML !== timingHtml) timingNode.innerHTML = timingHtml;
+        timingNode.hidden = false;
+      } else {
+        timingNode.hidden = true;
+        timingNode.innerHTML = '';
+      }
+    }
 
     const errorNode = card.querySelector('.task-error');
     const errorText = (task.status === 'FAILED' || partial) && task.errorMsg

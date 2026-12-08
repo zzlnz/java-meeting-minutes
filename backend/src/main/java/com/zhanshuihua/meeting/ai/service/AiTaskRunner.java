@@ -36,8 +36,10 @@ import org.springframework.util.StringUtils;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 异步执行器：状态机每一步都落库，前端轮询 ai_task 就能看到进度。
@@ -92,14 +94,17 @@ public class AiTaskRunner {
 
     private void runSingle(AiTask task, long start) {
         MeetingFile file = findFileByTaskNo(task.getTaskNo());
+        boolean explicitFile = (file != null);
 
-        // ① 转写 / 读取文字稿
-        step(task, "TRANSCRIBING", "TRANSCRIBE", 10);
+        // ① 转写 / 读取文字稿（阶段 1：0% ~ 45%）
+        step(task, "TRANSCRIBING", "TRANSCRIBE", 8);
         updateFileStatusByTaskNo(task.getTaskNo(), "TRANSCRIBING", null);
         Meeting meeting = meetingService.getMeeting(task.getBizId());
+        List<UserRef> whitelist = buildWhitelist(meeting);
+        List<String> names = whitelist.stream().map(UserRef::name).distinct().toList();
         // 会议级“整理纪要”入口不会把 taskNo 写回文件；按 audio_path 找回源文件，
         // 否则 ASR 分句只存在内存里，文件预览永远拿不到 segments。
-        if (file == null) {
+        if (!explicitFile) {
             file = findByMeetingAudio(meeting);
             if (file != null) {
                 file.setTaskNo(task.getTaskNo());
@@ -109,32 +114,80 @@ public class AiTaskRunner {
         }
         String transcript;
         String segmentsJson = null;
-        boolean existing = StringUtils.hasText(meeting.getTranscript());
-        if (existing) {
-            transcript = meeting.getTranscript();
-            segmentsJson = file == null ? null : file.getTranscriptSegments();
-        } else {
-            if (!StringUtils.hasText(meeting.getAudioPath())) {
-                throw new BizException("该会议既没有录音也没有文字稿");
+        String asrModel = null;
+        long asrCostMs = 0L;
+        if (explicitFile) {
+            if ("TEXT".equals(file.getCategory())) {
+                transcript = StringUtils.hasText(file.getContent())
+                        ? file.getContent() : contentReader.readText(file);
+                if (!StringUtils.hasText(transcript)) {
+                    throw new BizException("文字稿内容为空");
+                }
+                traceService.artifact(task.getId(), "TRANSCRIBE_RAW", transcript);
+                transcript = corrector.correct(transcript);
+                traceService.artifact(task.getId(), "TRANSCRIBE", transcript);
+                saveFileContent(file, transcript, "MANUAL", null, null);
+                meetingService.replaceTranscript(meeting.getId(), transcript, "MANUAL", null);
+            } else {
+                if (StringUtils.hasText(file.getContent())) {
+                    transcript = file.getContent();
+                    segmentsJson = file.getTranscriptSegments();
+                    asrModel = file.getAsrModel();
+                } else {
+                    long asrStart = System.currentTimeMillis();
+                    com.zhanshuihua.meeting.ai.asr.TranscribeResult tr =
+                            transcribeService.transcribeDetail(file.getFilePath(), names);
+                    transcript = tr.text();
+                    segmentsJson = tr.segmentsJson();
+                    asrModel = tr.asrModel();
+                    asrCostMs = System.currentTimeMillis() - asrStart;
+                }
+                traceService.artifact(task.getId(), "TRANSCRIBE_RAW", transcript);
+                transcript = corrector.correct(transcript);
+                segmentsJson = correctSegments(segmentsJson);
+                traceService.artifact(task.getId(), "TRANSCRIBE", transcript);
+                saveFileContent(file, transcript, "ASR", segmentsJson, asrModel);
+                meetingService.replaceTranscript(meeting.getId(), transcript, "ASR", asrModel);
             }
-            com.zhanshuihua.meeting.ai.asr.TranscribeResult tr =
-                    transcribeService.transcribeDetail(meeting.getAudioPath());
-            transcript = tr.text();
-            segmentsJson = tr.segmentsJson();
+        } else {
+            boolean existing = StringUtils.hasText(meeting.getTranscript());
+            if (existing) {
+                transcript = meeting.getTranscript();
+                segmentsJson = file == null ? null : file.getTranscriptSegments();
+                asrModel = StringUtils.hasText(meeting.getTranscriptModel())
+                        ? meeting.getTranscriptModel()
+                        : (file == null ? null : file.getAsrModel());
+            } else {
+                if (!StringUtils.hasText(meeting.getAudioPath())) {
+                    throw new BizException("该会议既没有录音也没有文字稿");
+                }
+                long asrStart = System.currentTimeMillis();
+                com.zhanshuihua.meeting.ai.asr.TranscribeResult tr =
+                        transcribeService.transcribeDetail(meeting.getAudioPath(), names);
+                transcript = tr.text();
+                segmentsJson = tr.segmentsJson();
+                asrModel = tr.asrModel();
+                asrCostMs = System.currentTimeMillis() - asrStart;
+            }
+            traceService.artifact(task.getId(), "TRANSCRIBE_RAW", transcript);
+            transcript = corrector.correct(transcript);
+            segmentsJson = correctSegments(segmentsJson);
+            traceService.artifact(task.getId(), "TRANSCRIBE", transcript);
+            if (!existing) {
+                meetingService.applyTranscript(meeting.getId(), transcript, "ASR", asrModel);
+                if (file != null) {
+                    saveFileContent(file, transcript, "ASR", segmentsJson, asrModel);
+                }
+            }
         }
-        traceService.artifact(task.getId(), "TRANSCRIBE_RAW", transcript);
-        transcript = corrector.correct(transcript);
-        segmentsJson = correctSegments(segmentsJson);
-        traceService.artifact(task.getId(), "TRANSCRIBE", transcript);
-        if (!existing) {
-            meetingService.applyTranscript(meeting.getId(), transcript, "ASR");
+        task.setAsrCostMs(asrCostMs);
+        if (StringUtils.hasText(asrModel)) {
+            task.setAsrModel(truncateAsrModel(asrModel));
         }
-        if (file != null) {
-            String source = existing
-                    ? (StringUtils.hasText(file.getContentSource()) ? file.getContentSource() : "MANUAL")
-                    : "ASR";
-            saveFileContent(file, transcript, source, segmentsJson);
-        }
+        step(task, "TRANSCRIBING", "TRANSCRIBE", 45);
+
+        // 阶段 2：转待办与纪要整理（45% ~ 100%）
+        long llmStart = System.currentTimeMillis();
 
         // ①-2 证据门控：规则先判，模型只能确认或降级；改的是内存里的 Meeting，不落库
         MeetingTypeDetector.Detection detection =
@@ -147,20 +200,18 @@ public class AiTaskRunner {
         traceService.artifact(task.getId(), "TYPE_GATE", detection);
 
         // ② 切块
-        step(task, "SEGMENTING", "SEGMENT", 20);
+        step(task, "SEGMENTING", "SEGMENT", 50);
         List<String> chunks = pipeline.segment(transcript);
         if (chunks.isEmpty()) {
             throw new BizException("转写文本为空，无法抽取");
         }
         traceService.artifact(task.getId(), "SEGMENT", Map.of("count", chunks.size(), "chunks", chunks));
 
-        List<UserRef> whitelist = buildWhitelist(meeting);
-        List<String> names = whitelist.stream().map(UserRef::name).distinct().toList();
         log.info("任务 {} 转写 {} 字，切成 {} 块，白名单 {}", task.getTaskNo(), transcript.length(),
                 chunks.size(), names);
 
         // ③ 逐块抽取：单块失败记缺口继续，全部失败才让任务失败
-        step(task, "EXTRACTING", "EXTRACT", 30);
+        step(task, "EXTRACTING", "EXTRACT", 52);
         updateFileStatusByTaskNo(task.getTaskNo(), "EXTRACTING", null);
         List<AiMinutesJson> parts = new ArrayList<>();
         List<ChunkGap> gaps = new ArrayList<>();
@@ -172,8 +223,8 @@ public class AiTaskRunner {
                 log.warn("分块抽取失败 taskNo={} 第 {}/{} 块：{}",
                         task.getTaskNo(), i + 1, chunks.size(), e.getMessage());
             }
-            int progress = 30 + (int) Math.round((i + 1) * 30.0 / chunks.size());
-            step(task, "EXTRACTING", "EXTRACT", Math.min(progress, 62));
+            int progress = 52 + (int) Math.round((i + 1) * 30.0 / chunks.size());
+            step(task, "EXTRACTING", "EXTRACT", Math.min(progress, 82));
         }
         if (parts.isEmpty()) {
             throw new BizException("所有分块抽取失败，共 " + chunks.size() + " 块");
@@ -183,14 +234,14 @@ public class AiTaskRunner {
         }
 
         // ④ 归并（失败自动退化为本地合并）
-        step(task, "MERGING", "MERGE", 70);
+        step(task, "MERGING", "MERGE", 86);
         AiMinutesJson merged = pipeline.merge(task.getId(), meeting, parts);
         if (file != null) {
             attachSource(merged, file.getOriginalName());
         }
 
         // ⑤ 归一化：人名对齐 + 日期换算 + 去重 + 置信度
-        step(task, "NORMALIZING", "NORMALIZE", 85);
+        step(task, "NORMALIZING", "NORMALIZE", 92);
         NormalizedMinutes normalized = pipeline.normalize(merged, meeting, whitelist, transcript);
         normalized.setConflicts(merged.getConflicts());
         traceService.artifact(task.getId(), "NORMALIZE", normalized);
@@ -199,7 +250,7 @@ public class AiTaskRunner {
         MinutesReviewer.ReviewResult review = reviewer.review(normalized, transcript, meeting.getTitle());
         traceService.artifact(task.getId(), "REVIEW", review);
         // 复核不调模型，但这次 step() 仍然必要：它刷新 updated_at，避免被 30 分钟超时回收
-        step(task, "NORMALIZING", "REVIEW", 88);
+        step(task, "NORMALIZING", "REVIEW", 96);
 
         List<BatchSourceFile> sources = file == null ? null : List.of(sourceFile(file, "SUCCESS"));
         Long minutesId = minutesService.saveAiDraft(meeting.getId(), normalized, task.getId(),
@@ -211,6 +262,9 @@ public class AiTaskRunner {
         traceService.artifact(task.getId(), "RESULT",
                 Map.of("minutesId", minutesId, "todoCount", todoCount));
 
+        long llmCostMs = System.currentTimeMillis() - llmStart;
+        task.setAsrCostMs(asrCostMs);
+        task.setLlmCostMs(llmCostMs);
         task.setStatus("SUCCESS");
         task.setStage("DONE");
         task.setProgress(100);
@@ -221,8 +275,8 @@ public class AiTaskRunner {
         taskMapper.updateById(task);
         clearCurrentFile(task);
         markFileStatus(task.getTaskNo(), "SUCCESS", null);
-        log.info("AI 任务成功 taskNo={} cost={}ms minutes={} todos={}",
-                task.getTaskNo(), task.getCostMs(), minutesId, todoCount);
+        log.info("AI 任务成功 taskNo={} asr={}ms llm={}ms cost={}ms minutes={} todos={}",
+                task.getTaskNo(), asrCostMs, llmCostMs, task.getCostMs(), minutesId, todoCount);
     }
 
     /* ================= 批量 ================= */
@@ -244,10 +298,13 @@ public class AiTaskRunner {
 
         int total = items.size();
         List<ChunkGap> gaps = new ArrayList<>();
+        // [0]=ASR 累计毫秒数, [1]=转待办/纪要整理累计毫秒数
+        long[] phaseCosts = new long[]{0L, 0L};
+        Set<String> asrModels = new LinkedHashSet<>();
         for (int index = 0; index < total; index++) {
             AiBatchItem item = items.get(index);
             try {
-                gaps.addAll(processBatchItem(task, meeting, item, names, index, total));
+                gaps.addAll(processBatchItem(task, meeting, item, names, index, total, phaseCosts, asrModels));
                 task.setBatchSucceeded(safe(task.getBatchSucceeded()) + 1);
             } catch (Exception e) {
                 markItemFailed(item, e);
@@ -255,8 +312,10 @@ public class AiTaskRunner {
                 log.warn("批量任务文件失败 taskNo={} file={}：{}",
                         task.getTaskNo(), item.getFileName(), e.getMessage());
             }
-            task.setProgress(5 + (int) Math.round((index + 1) * 70.0 / total));
+            task.setProgress(Math.min(85, 5 + (int) Math.round((index + 1) * 80.0 / total)));
             task.setCurrentFile(index + 1 < total ? items.get(index + 1).getFileName() : null);
+            task.setAsrCostMs(phaseCosts[0]);
+            task.setLlmCostMs(phaseCosts[1]);
             taskMapper.updateById(task);
         }
 
@@ -264,15 +323,18 @@ public class AiTaskRunner {
             throw new BizException("所有文件解析失败，请检查文件后重试");
         }
 
+        long postMergeStart = System.currentTimeMillis();
         task.setStatus("MERGING");
         task.setStage("MERGE");
-        task.setProgress(80);
+        task.setProgress(86);
         task.setCurrentFile(null);
         taskMapper.updateById(task);
 
         List<AiBatchItem> latest = loadItems(task.getTaskNo());
         List<FileExtract> extracts = new ArrayList<>();
         StringBuilder combined = new StringBuilder();
+        List<String> fileTexts = new ArrayList<>();
+        boolean hasAudioSuccess = false;
         for (AiBatchItem item : latest) {
             if (!"SUCCESS".equals(item.getStatus()) || !StringUtils.hasText(item.getExtractJson())) {
                 continue;
@@ -286,6 +348,10 @@ public class AiTaskRunner {
             }
             MeetingFile file = fileMapper.selectById(item.getFileId());
             if (file != null && StringUtils.hasText(file.getContent())) {
+                fileTexts.add(file.getContent());
+                if ("AUDIO".equals(item.getCategory())) {
+                    hasAudioSuccess = true;
+                }
                 combined.append("【").append(item.getFileName()).append("】\n")
                         .append(file.getContent()).append("\n\n");
             }
@@ -293,11 +359,19 @@ public class AiTaskRunner {
         if (extracts.isEmpty()) {
             throw new BizException("没有可归并的文件结果");
         }
+        if (!fileTexts.isEmpty()) {
+            String mergedTranscript = fileTexts.size() == 1
+                    ? fileTexts.get(0)
+                    : combined.toString().trim();
+            String mergedAsrModel = hasAudioSuccess ? joinAsrModels(asrModels) : null;
+            meetingService.replaceTranscript(
+                    meeting.getId(), mergedTranscript, hasAudioSuccess ? "ASR" : "MANUAL", mergedAsrModel);
+        }
 
         AiMinutesJson merged = pipeline.mergeFiles(task.getId(), meeting, extracts);
         task.setStatus("NORMALIZING");
         task.setStage("NORMALIZE");
-        task.setProgress(90);
+        task.setProgress(92);
         taskMapper.updateById(task);
 
         NormalizedMinutes normalized = pipeline.normalize(merged, meeting, whitelist, combined.toString());
@@ -305,6 +379,8 @@ public class AiTaskRunner {
 
         MinutesReviewer.ReviewResult review = reviewer.review(normalized, combined.toString(), meeting.getTitle());
         traceService.artifact(task.getId(), "REVIEW", review);
+        task.setProgress(96);
+        taskMapper.updateById(task);
 
         List<BatchSourceFile> sources = latest.stream().map(this::sourceFile).toList();
         Long minutesId = minutesService.saveAiDraft(task.getBizId(), normalized, task.getId(),
@@ -319,6 +395,12 @@ public class AiTaskRunner {
                 "minutesId", minutesId, "todoCount", todoCount,
                 "succeeded", succeeded, "failed", failed));
 
+        phaseCosts[1] += (System.currentTimeMillis() - postMergeStart);
+        task.setAsrCostMs(phaseCosts[0]);
+        task.setLlmCostMs(phaseCosts[1]);
+        if (!asrModels.isEmpty()) {
+            task.setAsrModel(joinAsrModels(asrModels));
+        }
         task.setStatus(failed > 0 ? "PARTIAL_SUCCESS" : "SUCCESS");
         task.setStage("DONE");
         task.setProgress(100);
@@ -328,12 +410,17 @@ public class AiTaskRunner {
         task.setCurrentFile(null);
         taskMapper.updateById(task);
         clearCurrentFile(task);
-        log.info("批量任务完成 taskNo={} succeeded={} failed={} cost={}ms minutes={}",
-                task.getTaskNo(), succeeded, failed, task.getCostMs(), minutesId);
+        log.info("批量任务完成 taskNo={} succeeded={} failed={} asr={}ms llm={}ms cost={}ms minutes={}",
+                task.getTaskNo(), succeeded, failed, phaseCosts[0], phaseCosts[1], task.getCostMs(), minutesId);
     }
 
     private List<ChunkGap> processBatchItem(AiTask task, Meeting meeting, AiBatchItem item,
-                                  List<String> names, int index, int total) throws Exception {
+                                  List<String> names, int index, int total, long[] phaseCosts,
+                                  Set<String> asrModels) throws Exception {
+        int fileStart = 5 + (int) Math.round(index * 80.0 / total);
+        int fileEnd = 5 + (int) Math.round((index + 1) * 80.0 / total);
+        int mid = fileStart + (int) Math.round((fileEnd - fileStart) * 0.45);
+
         boolean audio = "AUDIO".equals(item.getCategory());
         item.setStatus(audio ? "TRANSCRIBING" : "EXTRACTING");
         item.setStage(audio ? "TRANSCRIBE" : "READ");
@@ -341,6 +428,8 @@ public class AiTaskRunner {
         batchItemMapper.updateById(item);
         task.setStatus(audio ? "TRANSCRIBING" : "EXTRACTING");
         task.setStage(audio ? "TRANSCRIBE" : "EXTRACT");
+        task.setProgress(Math.min(mid - 1, fileStart + 2));
+        task.setCurrentFile(item.getFileName());
         taskMapper.updateById(task);
         updateFileStatus(item.getFileId(), item.getStatus(), null);
 
@@ -351,16 +440,24 @@ public class AiTaskRunner {
 
         String transcript;
         String segmentsJson = null;
+        String fileAsrModel = null;
         if (audio) {
             // 已成功转写过的文件直接复用，避免重跑时重复调用 ASR
             if (StringUtils.hasText(file.getContent())) {
                 transcript = file.getContent();
                 segmentsJson = file.getTranscriptSegments();
+                fileAsrModel = file.getAsrModel();
             } else {
+                long asrStart = System.currentTimeMillis();
                 com.zhanshuihua.meeting.ai.asr.TranscribeResult tr =
-                        transcribeService.transcribeDetail(file.getFilePath());
+                        transcribeService.transcribeDetail(file.getFilePath(), names);
                 transcript = tr.text();
                 segmentsJson = tr.segmentsJson();
+                fileAsrModel = tr.asrModel();
+                phaseCosts[0] += (System.currentTimeMillis() - asrStart);
+            }
+            if (StringUtils.hasText(fileAsrModel)) {
+                asrModels.add(fileAsrModel.trim());
             }
         } else {
             transcript = StringUtils.hasText(file.getContent())
@@ -371,12 +468,19 @@ public class AiTaskRunner {
         }
 
         String corrected = corrector.correct(transcript);
-        saveFileContent(file, corrected, audio ? "ASR" : "MANUAL", correctSegments(segmentsJson));
-        meetingService.applyTranscript(meeting.getId(), corrected, audio ? "ASR" : "MANUAL");
+        saveFileContent(file, corrected, audio ? "ASR" : "MANUAL", correctSegments(segmentsJson), audio ? fileAsrModel : null);
+        meetingService.applyTranscript(meeting.getId(), corrected, audio ? "ASR" : "MANUAL", audio ? fileAsrModel : null);
 
-        item.setProgress(15);
+        item.setProgress(45);
         batchItemMapper.updateById(item);
+        task.setAsrCostMs(phaseCosts[0]);
+        if (!asrModels.isEmpty()) {
+            task.setAsrModel(joinAsrModels(asrModels));
+        }
+        task.setProgress(mid);
+        taskMapper.updateById(task);
 
+        long itemLlmStart = System.currentTimeMillis();
         List<String> chunks = pipeline.segment(corrected);
         if (chunks.isEmpty()) {
             throw new BizException("文件文本为空，无法抽取");
@@ -387,6 +491,8 @@ public class AiTaskRunner {
         batchItemMapper.updateById(item);
         task.setStatus("EXTRACTING");
         task.setStage("EXTRACT");
+        int extractStart = Math.min(fileEnd - 2, mid + 3);
+        task.setProgress(extractStart);
         taskMapper.updateById(task);
 
         List<AiMinutesJson> parts = new ArrayList<>();
@@ -399,12 +505,12 @@ public class AiTaskRunner {
                 log.warn("批量文件分块抽取失败 taskNo={} file={} 第 {}/{} 块：{}",
                         task.getTaskNo(), item.getFileName(), i + 1, chunks.size(), e.getMessage());
             }
-            item.setProgress(15 + (int) Math.round((i + 1) * 70.0 / chunks.size()));
+            item.setProgress(45 + (int) Math.round((i + 1) * 45.0 / chunks.size()));
             batchItemMapper.updateById(item);
-            // 逐块续期，避免长文件被超时回收
-            int base = 5 + (int) Math.round(index * 70.0 / total);
-            int span = (int) Math.round(70.0 / total);
-            task.setProgress(Math.min(75, base + (int) Math.round(item.getProgress() * span / 100.0)));
+            // 逐块推进总进度并续期，避免长文件卡在低进度或被超时回收
+            int extractEnd = Math.max(extractStart, fileEnd - 2);
+            int curProgress = extractStart + (int) Math.round((i + 1) * (double) (extractEnd - extractStart) / chunks.size());
+            task.setProgress(Math.min(extractEnd, curProgress));
             taskMapper.updateById(task);
         }
 
@@ -421,6 +527,12 @@ public class AiTaskRunner {
         item.setErrorMsg(null);
         batchItemMapper.updateById(item);
         updateFileStatus(item.getFileId(), "SUCCESS", null);
+
+        phaseCosts[1] += (System.currentTimeMillis() - itemLlmStart);
+        task.setLlmCostMs(phaseCosts[1]);
+        task.setProgress(fileEnd);
+        taskMapper.updateById(task);
+
         log.info("批量文件完成 taskNo={} file={} chunks={} gaps={}",
                 task.getTaskNo(), item.getFileName(), chunks.size(), gaps.size());
         return gaps;
@@ -526,12 +638,34 @@ public class AiTaskRunner {
     }
 
     private void saveFileContent(MeetingFile file, String content, String source, String segmentsJson) {
+        saveFileContent(file, content, source, segmentsJson, null);
+    }
+
+    private void saveFileContent(MeetingFile file, String content, String source, String segmentsJson, String asrModel) {
         file.setContent(content);
         file.setContentSource(source);
         if (StringUtils.hasText(segmentsJson)) {
             file.setTranscriptSegments(segmentsJson);
         }
+        if (StringUtils.hasText(asrModel)) {
+            file.setAsrModel(truncateAsrModel(asrModel));
+        }
         fileMapper.updateById(file);
+    }
+
+    private String joinAsrModels(Set<String> models) {
+        if (models == null || models.isEmpty()) {
+            return null;
+        }
+        return truncateAsrModel(String.join(" / ", models));
+    }
+
+    private String truncateAsrModel(String model) {
+        if (!StringUtils.hasText(model)) {
+            return null;
+        }
+        String trimmed = model.trim();
+        return trimmed.length() <= 120 ? trimmed : trimmed.substring(0, 117) + "...";
     }
 
     private void updateFileStatus(Long fileId, String status, String errorMsg) {

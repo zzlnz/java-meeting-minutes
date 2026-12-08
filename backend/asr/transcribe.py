@@ -17,7 +17,8 @@ def main() -> int:
 
     audio, out = sys.argv[1], sys.argv[2]
     model = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else "mlx-community/whisper-large-v3-turbo"
-    language = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] else "zh"
+    raw_language = sys.argv[4].strip() if len(sys.argv) > 4 and sys.argv[4] else "zh"
+    language = None if raw_language.lower() == "auto" else raw_language
     prompt = sys.argv[5] if len(sys.argv) > 5 and sys.argv[5] else None
 
     t0 = time.time()

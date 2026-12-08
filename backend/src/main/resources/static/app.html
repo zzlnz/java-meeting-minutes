@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f5f5f7">
   <meta name="description" content="会议智记：企业级智能会议纪要与待办生成系统">
   <title>会议智记 · 工作台</title>
-  <link rel="stylesheet" href="/app.css?v=20261208p3">
+  <link rel="stylesheet" href="/app.css?v=20261209p7">
 </head>
 <body>
 <div class="shell">
@@ -58,8 +58,12 @@
     <div class="footer">
       <button type="button" class="btn ghost search-trigger" id="searchTrigger" title="全局检索（⌘K）">搜索 ⌘K</button>
       <div class="ai-status" id="aiStatusBtn" role="button" tabindex="0" title="配置 AI 引擎">
-        <span class="pulse"></span><span data-ai-label>会议助理 · 在线</span>
-        <span class="ai-status-action">设置</span>
+        <div class="ai-status-top">
+          <span class="pulse"></span>
+          <span class="ai-status-badge" data-ai-label>AI 检测中</span>
+          <span class="ai-status-action">设置</span>
+        </div>
+        <div class="ai-status-meta" data-ai-meta>—</div>
       </div>
       <button type="button" class="btn logout" id="logoutBtn">退出登录</button>
     </div>
@@ -75,7 +79,7 @@
 <div id="modalRoot"></div>
 <div id="toastRoot"></div>
 
-<script src="/todo-sort.js?v=20261208p3"></script>
-<script src="/app.js?v=20261208p3"></script>
+<script src="/todo-sort.js?v=20261209p8"></script>
+<script src="/app.js?v=20261209p9"></script>
 </body>
 </html>

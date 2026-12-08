@@ -37,6 +37,7 @@ public class AiProperties {
         private String ffmpeg = "ffmpeg";
         private String initialPrompt = "";
         private int timeoutSeconds = 600;
+        private boolean forceLocal = false;
     }
 
     @Data
@@ -44,7 +45,7 @@ public class AiProperties {
         /** ollama=本地；cloud=任意 OpenAI 兼容云端端点 */
         private String provider = "ollama";
         private String baseUrl = "http://127.0.0.1:11434";
-        private String model = "qwen3.5:9b";
+        private String model = "MiniCPM5-15B-A2.5B";
         /** 云端 API Key；本地 Ollama 留空 */
         private String apiKey = "";
         /** 云端是否要求 response_format=json_object；端点不支持时可关掉 */
@@ -52,7 +53,7 @@ public class AiProperties {
         private int timeoutSeconds = 300;
         private int numCtx = 16384;
         private double temperature = 0.1;
-        private int chunkSize = 1200;
-        private int chunkOverlap = 100;
+        private int chunkSize = 4500;
+        private int chunkOverlap = 200;
     }
 }

@@ -24,8 +24,11 @@ public class AiTask {
     private Integer progress;
     private String errorMsg;
     private String model;
+    private String asrModel;
     private String transcriptHash;
     private Long costMs;
+    private Long asrCostMs;
+    private Long llmCostMs;
     private Integer retryCount;
     /** 批量文件总数；0 表示单文件任务 */
     private Integer batchTotal;

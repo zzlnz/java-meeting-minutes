@@ -537,12 +537,58 @@ td .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
   transition: width .4s ease;
 }
 .ai-stage { margin-top: 8px; color: var(--muted); font-size: 12px; }
-.ai-engine {
-  margin-top: 5px;
-  color: var(--muted-2);
+.phase-steps,
+.task-phases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 7px 0 8px;
+}
+.phase-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.phase-pill em {
+  font-style: normal;
   font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: .08em;
+  font-size: 10.5px;
+}
+.phase-pill.active {
+  border-color: rgba(0, 113, 227, .35);
+  background: rgba(0, 113, 227, .08);
+  color: var(--brand);
+  font-weight: 600;
+}
+.phase-pill.done {
+  border-color: rgba(52, 199, 89, .32);
+  background: rgba(52, 199, 89, .09);
+  color: #248a3d;
+}
+.batch-est-detail {
+  margin: -4px 0 12px;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.batch-est-detail b { color: var(--ink); font-weight: 600; }
+.ai-engine {
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: .03em;
 }
 
 .transcript {
@@ -1330,6 +1376,24 @@ td .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
 .task-card.ok .task-bar i { background: var(--green); }
 .task-card.bad .task-bar i { background: var(--red); }
 .task-card.warn .task-bar i { background: var(--amber); }
+.task-timing {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.task-timing b {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+.task-timing-model { flex: 1 0 100%; }
+.task-timing[hidden] { display: none; }
 .task-error { margin-top: 6px; color: var(--red); font-size: 12px; line-height: 1.5; }
 .task-actions { margin-top: 7px; display: flex; justify-content: flex-end; }
 .task-actions[hidden] { display: none; }
@@ -2078,7 +2142,37 @@ button.note-due.inline-field { justify-content: flex-end; }
 }
 
 /* ---------- 24. AI 引擎设置 ---------- */
-.ai-status { cursor: pointer; user-select: none; transition: color .16s, border-color .16s; }
+.ai-status {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 9px 11px;
+  cursor: pointer;
+  user-select: none;
+  transition: color .16s, border-color .16s, background .16s;
+}
+.ai-status-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ai-status-badge {
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.ai-status-meta {
+  padding-left: 15px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .ai-status:hover { color: var(--ink); border-color: var(--line-strong); }
 .ai-status .ai-status-action {
   margin-left: auto;
@@ -2088,8 +2182,72 @@ button.note-due.inline-field { justify-content: flex-end; }
   white-space: nowrap;
 }
 .ai-status .ai-status-action[hidden] { display: none; }
+.ai-status.cloud { border-color: rgba(0, 113, 227, .24); background: rgba(0, 113, 227, .05); }
 .ai-status.cloud .pulse { background: var(--brand); }
+.ai-status.cloud .ai-status-badge { color: var(--brand); }
+.ai-status.local { border-color: rgba(52, 199, 89, .26); background: rgba(52, 199, 89, .06); }
+.ai-status.local .pulse { background: #248a3d; }
+.ai-status.local .ai-status-badge { color: #248a3d; }
+.ai-status.offline .pulse { background: var(--red); }
 .ai-status:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+.ai-current-banner {
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ink-2);
+}
+.ai-current-banner.cloud {
+  border-color: rgba(0, 113, 227, .24);
+  background: rgba(0, 113, 227, .05);
+}
+.ai-current-banner.local {
+  border-color: rgba(52, 199, 89, .26);
+  background: rgba(52, 199, 89, .06);
+}
+.ai-current-banner b { color: var(--ink); font-weight: 600; }
+
+.side-ai-card {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.side-ai-card[hidden] { display: none; }
+.side-ai-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: .04em;
+}
+.side-ai-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 5px;
+  font-size: 11.5px;
+}
+.side-ai-k { color: var(--muted); flex: 0 0 auto; }
+.side-ai-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.side-ai-tag.cloud { color: var(--brand); background: rgba(0, 113, 227, .09); }
+.side-ai-tag.local { color: #248a3d; background: rgba(52, 199, 89, .11); }
 
 .ai-mode {
   display: grid;
@@ -2165,27 +2323,123 @@ button.note-due.inline-field { justify-content: flex-end; }
 .ai-test-result.ok { color: var(--green); }
 .ai-test-result.err { color: var(--red); }
 .ai-test-result.testing { color: var(--muted); }
+.ai-test-line.ok { color: var(--green); }
+.ai-test-line.err { color: var(--red); }
+.ai-asr-section .ai-test-result { margin-top: 6px; min-height: 0; }
+.ai-asr-section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+.ai-asr-section select {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+}
 .modal-foot .ai-test-btn { order: -1; margin-right: auto; }
 
 @media (max-width: 760px) {
   .sidebar .footer .ai-status {
     display: flex;
+    flex-direction: row;
+    align-items: center;
     padding: 0;
     border: 0;
     background: transparent;
   }
+  .sidebar .footer .ai-status-meta { display: none; }
   .sidebar .footer .ai-status [data-ai-label] { display: none; }
   .sidebar .footer .ai-status .ai-status-action { margin-left: 0; }
 }
 @media (max-width: 1100px) {
   .sidebar .footer .ai-status {
     display: flex;
+    flex-direction: row;
+    align-items: center;
     padding: 4px 8px;
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     background: transparent;
-    font-size: 9px;
+    font-size: 10px;
     white-space: nowrap;
   }
+  .sidebar .footer .ai-status-meta { display: none; }
   .sidebar .footer .ai-status .ai-status-action { margin-left: 5px; }
+}
+
+/* ---------- 25. 重复文件上传提醒弹窗 ---------- */
+.dup-banner {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid rgba(255, 149, 0, .32);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 149, 0, .08);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.dup-banner b { color: #b25000; font-weight: 700; }
+.dup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 290px;
+  overflow-y: auto;
+}
+.dup-item {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.dup-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dup-name {
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-all;
+}
+.dup-badge {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dup-badge.is-content {
+  background: rgba(255, 59, 48, .12);
+  color: #c71f16;
+}
+.dup-badge.is-name {
+  background: rgba(255, 149, 0, .14);
+  color: #b25000;
+}
+.dup-badge.is-cross {
+  background: rgba(0, 113, 227, .12);
+  color: var(--brand);
+}
+.dup-badge.is-batch {
+  background: rgba(142, 142, 147, .16);
+  color: var(--ink-2);
+}
+.dup-reason {
+  margin-top: 6px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.dup-meta {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
 }

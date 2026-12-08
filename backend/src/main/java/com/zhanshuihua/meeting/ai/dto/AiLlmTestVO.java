@@ -16,4 +16,5 @@ public class AiLlmTestVO {
     private int promptTokens;
     private int outputTokens;
     private String sample;
+    private AiAsrTestVO asr;
 }

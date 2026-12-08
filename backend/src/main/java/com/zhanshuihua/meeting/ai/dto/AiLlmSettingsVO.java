@@ -17,4 +17,5 @@ public class AiLlmSettingsVO {
     private boolean apiKeyConfigured;
     private String apiKeyMasked;
     private String updatedAt;
+    private String asrEngineType;
 }

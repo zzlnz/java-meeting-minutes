@@ -1,5 +1,6 @@
 package com.zhanshuihua.meeting.ai.controller;
 
+import com.zhanshuihua.meeting.ai.dto.AiAsrTestVO;
 import com.zhanshuihua.meeting.ai.dto.AiLlmSettingsForm;
 import com.zhanshuihua.meeting.ai.dto.AiLlmSettingsVO;
 import com.zhanshuihua.meeting.ai.dto.AiLlmTestVO;
@@ -43,6 +44,13 @@ public class AiSettingsController {
                                     HttpSession session,
                                     @RequestParam(value = "operatorId", required = false) Long operatorId) {
         return Result.ok(settingsService.test(form, resolveOperator(session, operatorId)));
+    }
+
+    @PostMapping("/settings/test-asr")
+    public Result<AiAsrTestVO> testAsr(@RequestBody(required = false) AiLlmSettingsForm form,
+                                       HttpSession session,
+                                       @RequestParam(value = "operatorId", required = false) Long operatorId) {
+        return Result.ok(settingsService.testAsr(form, resolveOperator(session, operatorId)));
     }
 
     /**

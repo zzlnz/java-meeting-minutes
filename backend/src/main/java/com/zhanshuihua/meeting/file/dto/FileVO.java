@@ -17,6 +17,8 @@ public class FileVO {
     private String fileExt;
     /** AUDIO / TEXT */
     private String category;
+    private String asrModel;
+    private boolean hasContent;
     private List<String> tags;
     /** UPLOADED / PARSING / SUCCESS / FAILED */
     private String parseStatus;

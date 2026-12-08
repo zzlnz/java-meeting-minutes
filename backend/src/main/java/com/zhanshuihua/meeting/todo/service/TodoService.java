@@ -452,6 +452,9 @@ public class TodoService {
         return drafts.size();
     }
 
+    private record ExistingTodo(String content, Long assigneeId) {
+    }
+
     /**
      * AI 流水线产出的待办草稿落库：source=AI、need_review=1，
      * 必须人工确认后再走 dispatch 才会通知负责人。
@@ -463,44 +466,101 @@ public class TodoService {
                 .eq(TodoItem::getMeetingId, meetingId));
 
         List<Long> staleDraftIds = new ArrayList<>();
-        List<String> dispatchedContents = new ArrayList<>();
-        for (TodoItem item : existing) {
-            if ("DISPATCHED".equals(item.getDispatchStatus())) {
-                dispatchedContents.add(item.getContent());
-            } else if ("AI".equals(item.getSource()) && minutesId.equals(item.getMinutesId())) {
-                staleDraftIds.add(item.getId());
+        List<ExistingTodo> existingTodos = new ArrayList<>();
+        Set<Long> userIds = new HashSet<>();
+        if (existing != null) {
+            for (TodoItem item : existing) {
+                boolean sameAiDraft = !"DISPATCHED".equals(item.getDispatchStatus())
+                        && "AI".equals(item.getSource())
+                        && Objects.equals(minutesId, item.getMinutesId());
+                if (sameAiDraft) {
+                    staleDraftIds.add(item.getId());
+                } else if (!"CANCELLED".equals(item.getStatus()) && StringUtils.hasText(item.getContent())) {
+                    existingTodos.add(new ExistingTodo(item.getContent(), item.getAssigneeId()));
+                    if (item.getAssigneeId() != null) {
+                        userIds.add(item.getAssigneeId());
+                    }
+                }
             }
         }
         if (!staleDraftIds.isEmpty()) {
             todoMapper.deleteBatchIds(staleDraftIds);
         }
 
-        int count = 0;
-        for (com.zhanshuihua.meeting.ai.pipeline.TodoDraft d : drafts) {
-            if (dispatchedContents.stream()
-                    .anyMatch(content -> TextSimilarity.isNearDuplicate(content, d.getContent()))) {
-                continue;
+        Set<String> knownNames = new HashSet<>();
+        if (drafts != null) {
+            for (com.zhanshuihua.meeting.ai.pipeline.TodoDraft d : drafts) {
+                if (d == null) {
+                    continue;
+                }
+                if (StringUtils.hasText(d.getAssigneeName())) {
+                    knownNames.add(d.getAssigneeName().trim());
+                }
+                if (d.getAssigneeId() != null) {
+                    userIds.add(d.getAssigneeId());
+                }
             }
-            TodoItem todo = new TodoItem();
-            todo.setMeetingId(meetingId);
-            todo.setMinutesId(minutesId);
-            todo.setAssigneeId(d.getAssigneeId());
-            todo.setCreatorId(creatorId);
-            todo.setContent(d.getContent().length() > 500 ? d.getContent().substring(0, 500) : d.getContent());
-            todo.setDueTime(d.getDueTime());
-            todo.setPriority(normalizePriority(d.getPriority()));
-            todo.setStatus("PENDING");
-            todo.setSource("AI");
-            todo.setConfidence(d.getConfidence());
-            todo.setSourceQuote(d.getQuote() == null ? null
-                    : (d.getQuote().length() > 500 ? d.getQuote().substring(0, 500) : d.getQuote()));
-            todo.setNeedReview(1);
-            todo.setDispatchStatus("DRAFT");
-            todoMapper.insert(todo);
-            count++;
+        }
+        if (!userIds.isEmpty()) {
+            List<SysUser> users = userMapper.selectBatchIds(userIds);
+            if (users != null) {
+                for (SysUser u : users) {
+                    if (u != null && StringUtils.hasText(u.getName())) {
+                        knownNames.add(u.getName().trim());
+                    }
+                }
+            }
+        }
+
+        int count = 0;
+        if (drafts != null) {
+            for (com.zhanshuihua.meeting.ai.pipeline.TodoDraft d : drafts) {
+                if (d == null || !StringUtils.hasText(d.getContent())) {
+                    continue;
+                }
+                if (isDuplicateOfExisting(existingTodos, d, knownNames)) {
+                    continue;
+                }
+                TodoItem todo = new TodoItem();
+                todo.setMeetingId(meetingId);
+                todo.setMinutesId(minutesId);
+                todo.setAssigneeId(d.getAssigneeId());
+                todo.setCreatorId(creatorId);
+                String content = d.getContent().trim();
+                todo.setContent(content.length() > 500 ? content.substring(0, 500) : content);
+                todo.setDueTime(d.getDueTime());
+                todo.setPriority(normalizePriority(d.getPriority()));
+                todo.setStatus("PENDING");
+                todo.setSource("AI");
+                todo.setConfidence(d.getConfidence());
+                todo.setSourceQuote(d.getQuote() == null ? null
+                        : (d.getQuote().length() > 500 ? d.getQuote().substring(0, 500) : d.getQuote()));
+                todo.setNeedReview(1);
+                todo.setDispatchStatus("DRAFT");
+                todoMapper.insert(todo);
+                existingTodos.add(new ExistingTodo(todo.getContent(), todo.getAssigneeId()));
+                count++;
+            }
         }
         auditService.record(creatorId, "TODO", "AI_CREATE", minutesId, "AI 生成 " + count + " 条待办草稿");
         return count;
+    }
+
+    private boolean isDuplicateOfExisting(List<ExistingTodo> existingTodos,
+                                          com.zhanshuihua.meeting.ai.pipeline.TodoDraft draft,
+                                          Set<String> knownNames) {
+        for (ExistingTodo existing : existingTodos) {
+            boolean bothAssignedDifferent = existing.assigneeId() != null
+                    && draft.getAssigneeId() != null
+                    && !Objects.equals(existing.assigneeId(), draft.getAssigneeId());
+            boolean dup = bothAssignedDifferent
+                    ? TextSimilarity.isNearDuplicate(existing.content(), draft.getContent())
+                    : TextSimilarity.isNearDuplicate(existing.content(), draft.getContent(), knownNames);
+            if (dup) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String normalizePriority(String priority) {

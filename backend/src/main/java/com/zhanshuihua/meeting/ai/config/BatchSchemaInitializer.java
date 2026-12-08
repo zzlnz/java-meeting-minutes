@@ -36,6 +36,9 @@ public class BatchSchemaInitializer {
             new ColumnDef("ai_task", "batch_succeeded", "INT NOT NULL DEFAULT 0 COMMENT '成功文件数'"),
             new ColumnDef("ai_task", "batch_failed", "INT NOT NULL DEFAULT 0 COMMENT '失败文件数'"),
             new ColumnDef("ai_task", "current_file", "VARCHAR(255) NULL COMMENT '当前处理文件'"),
+            new ColumnDef("ai_task", "asr_cost_ms", "BIGINT NULL COMMENT 'ASR 语音转写阶段耗时(ms)'"),
+            new ColumnDef("ai_task", "llm_cost_ms", "BIGINT NULL COMMENT '转待办/纪要整理阶段耗时(ms)'"),
+            new ColumnDef("ai_task", "asr_model", "VARCHAR(128) NULL COMMENT '实际执行转写的 ASR 模型'"),
             new ColumnDef("meeting_minutes", "batch_task_no", "VARCHAR(64) NULL COMMENT '批量任务号'"),
             new ColumnDef("meeting_minutes", "source_files", "LONGTEXT NULL COMMENT '来源文件 JSON'"),
             new ColumnDef("meeting_minutes", "conflicts", "LONGTEXT NULL COMMENT '跨文件冲突 JSON'")

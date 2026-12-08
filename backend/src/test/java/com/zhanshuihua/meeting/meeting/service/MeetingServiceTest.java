@@ -127,6 +127,37 @@ class MeetingServiceTest {
     }
 
     @Test
+    @DisplayName("覆写转写全文会覆盖旧内容与来源且不改会议状态")
+    void replaceTranscriptOverwritesExistingAndKeepsStatus() {
+        Meeting meeting = meeting(1L, "FINISHED", 10L);
+        meeting.setTranscript("旧文字稿内容");
+        meeting.setTranscriptSource("MANUAL");
+        when(meetingMapper.selectById(1L)).thenReturn(meeting);
+
+        service.replaceTranscript(1L, "新语音转写全文", "ASR");
+
+        assertEquals("FINISHED", meeting.getStatus());
+        assertEquals("新语音转写全文", meeting.getTranscript());
+        assertEquals("ASR", meeting.getTranscriptSource());
+        verify(meetingMapper).updateById(meeting);
+    }
+
+    @Test
+    @DisplayName("转写接口返回实际使用的转写模型并在文字稿覆盖时清空旧模型")
+    void transcriptReturnsAndClearsAsrModel() {
+        Meeting meeting = meeting(1L, "FINISHED", 10L);
+        when(meetingMapper.selectById(1L)).thenReturn(meeting);
+
+        service.replaceTranscript(1L, "语音转写全文", "ASR", "腾讯云 ASR · 中英粤（16k_zh-PY）");
+        assertEquals("腾讯云 ASR · 中英粤（16k_zh-PY）", meeting.getTranscriptModel());
+        assertEquals("腾讯云 ASR · 中英粤（16k_zh-PY）", service.transcript(1L).get("asrModel"));
+
+        service.replaceTranscript(1L, "人工文字稿覆盖", "MANUAL", null);
+        assertEquals(null, meeting.getTranscriptModel());
+        verify(meetingMapper).update(org.mockito.ArgumentMatchers.isNull(), any());
+    }
+
+    @Test
     @DisplayName("纪要待确认只允许从已结束进入")
     void markMinutesPendingOnlyFromFinished() {
         Meeting finished = meeting(1L, "FINISHED", 10L);

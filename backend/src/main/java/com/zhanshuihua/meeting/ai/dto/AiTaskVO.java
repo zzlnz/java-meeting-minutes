@@ -17,8 +17,11 @@ public class AiTaskVO {
     private Integer progress;
     private String errorMsg;
     private String model;
+    private String asrModel;
     private String provider;
     private Long costMs;
+    private Long asrCostMs;
+    private Long llmCostMs;
     private Integer batchTotal;
     private Integer batchSucceeded;
     private Integer batchFailed;

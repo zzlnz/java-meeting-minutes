@@ -187,6 +187,9 @@ public class AiTaskService {
         task.setCurrentFile(null);
         task.setBatchSucceeded(0);
         task.setBatchFailed(0);
+        task.setAsrCostMs(null);
+        task.setLlmCostMs(null);
+        task.setAsrModel(null);
         taskMapper.update(null, Wrappers.<AiTask>lambdaUpdate()
                 .eq(AiTask::getId, task.getId())
                 .set(AiTask::getStatus, "QUEUED")
@@ -197,7 +200,10 @@ public class AiTaskService {
                 .set(AiTask::getFinishedAt, null)
                 .set(AiTask::getCurrentFile, null)
                 .set(AiTask::getBatchSucceeded, 0)
-                .set(AiTask::getBatchFailed, 0));
+                .set(AiTask::getBatchFailed, 0)
+                .set(AiTask::getAsrCostMs, null)
+                .set(AiTask::getLlmCostMs, null)
+                .set(AiTask::getAsrModel, null));
         if (task.getBatchTotal() != null && task.getBatchTotal() > 0) {
             batchItemMapper.update(null, Wrappers.<AiBatchItem>lambdaUpdate()
                     .eq(AiBatchItem::getBatchTaskNo, task.getTaskNo())
@@ -237,8 +243,11 @@ public class AiTaskService {
         vo.setProgress(task.getProgress());
         vo.setErrorMsg(task.getErrorMsg());
         vo.setModel(task.getModel());
+        vo.setAsrModel(task.getAsrModel());
         vo.setProvider(aiProperties.getLlm().getProvider());
         vo.setCostMs(task.getCostMs());
+        vo.setAsrCostMs(task.getAsrCostMs());
+        vo.setLlmCostMs(task.getLlmCostMs());
         vo.setBatchTotal(task.getBatchTotal() == null ? 0 : task.getBatchTotal());
         vo.setBatchSucceeded(task.getBatchSucceeded() == null ? 0 : task.getBatchSucceeded());
         vo.setBatchFailed(task.getBatchFailed() == null ? 0 : task.getBatchFailed());

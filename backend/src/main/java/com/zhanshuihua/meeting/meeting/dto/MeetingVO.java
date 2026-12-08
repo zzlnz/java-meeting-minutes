@@ -29,6 +29,8 @@ public class MeetingVO {
     private Long audioSize;
     private Boolean hasAudio;
     private Boolean hasTranscript;
+    private String transcriptSource;
+    private String transcriptModel;
     private List<Long> participantIds;
     private List<String> participantNames;
 

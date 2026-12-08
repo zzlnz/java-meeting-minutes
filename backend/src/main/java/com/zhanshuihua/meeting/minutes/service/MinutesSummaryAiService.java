@@ -5,6 +5,7 @@ import com.zhanshuihua.meeting.ai.pipeline.AiMinutesJson;
 import com.zhanshuihua.meeting.ai.pipeline.DateResolver;
 import com.zhanshuihua.meeting.ai.pipeline.PromptTemplates;
 import com.zhanshuihua.meeting.common.BizException;
+import com.zhanshuihua.meeting.common.TextSimilarity;
 import com.zhanshuihua.meeting.meeting.entity.Meeting;
 import com.zhanshuihua.meeting.meeting.service.MeetingService;
 import com.zhanshuihua.meeting.minutes.dto.MinutesExtractResult;
@@ -19,6 +20,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -146,12 +148,71 @@ public class MinutesSummaryAiService {
             todo.setDueTime(dateResolver.resolve(item.getDueText(), baseTime));
             todo.setPriority(normalizePriority(item.getPriority()));
             todo.setQuote(trim(item.getQuote()));
+
+            int dupIdx = indexOfNearDuplicate(list, todo, memberIds.keySet());
+            if (dupIdx >= 0) {
+                list.set(dupIdx, mergeTodo(list.get(dupIdx), todo));
+                continue;
+            }
             list.add(todo);
             if (list.size() >= MAX_TODOS) {
                 break;
             }
         }
         return list;
+    }
+
+    private int indexOfNearDuplicate(List<MinutesExtractTodo> kept, MinutesExtractTodo candidate,
+                                     Set<String> memberNames) {
+        for (int i = 0; i < kept.size(); i++) {
+            MinutesExtractTodo existing = kept.get(i);
+            boolean bothAssignedDifferent = existing.getAssigneeId() != null
+                    && candidate.getAssigneeId() != null
+                    && !Objects.equals(existing.getAssigneeId(), candidate.getAssigneeId());
+            boolean dup = bothAssignedDifferent
+                    ? TextSimilarity.isNearDuplicate(existing.getContent(), candidate.getContent())
+                    : TextSimilarity.isNearDuplicate(existing.getContent(), candidate.getContent(), memberNames);
+            if (dup) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private MinutesExtractTodo mergeTodo(MinutesExtractTodo existing, MinutesExtractTodo incoming) {
+        boolean incomingLonger = incoming.getContent().trim().length() > existing.getContent().trim().length();
+        MinutesExtractTodo primary = incomingLonger ? incoming : existing;
+        MinutesExtractTodo secondary = incomingLonger ? existing : incoming;
+
+        if (primary.getAssigneeId() == null && secondary.getAssigneeId() != null) {
+            primary.setAssigneeId(secondary.getAssigneeId());
+            primary.setAssigneeName(secondary.getAssigneeName());
+        } else if (!hasText(primary.getAssigneeName()) && hasText(secondary.getAssigneeName())) {
+            primary.setAssigneeName(secondary.getAssigneeName());
+        }
+        if (primary.getDueTime() == null && secondary.getDueTime() != null) {
+            primary.setDueTime(secondary.getDueTime());
+        }
+        if (!hasText(primary.getQuote()) && hasText(secondary.getQuote())) {
+            primary.setQuote(secondary.getQuote());
+        }
+        if (priorityRank(secondary.getPriority()) > priorityRank(primary.getPriority())) {
+            primary.setPriority(secondary.getPriority());
+        }
+        return primary;
+    }
+
+    private int priorityRank(String priority) {
+        if ("HIGH".equalsIgnoreCase(priority)) {
+            return 3;
+        }
+        if ("NORMAL".equalsIgnoreCase(priority)) {
+            return 2;
+        }
+        if ("LOW".equalsIgnoreCase(priority)) {
+            return 1;
+        }
+        return 0;
     }
 
     private String normalizePriority(String value) {

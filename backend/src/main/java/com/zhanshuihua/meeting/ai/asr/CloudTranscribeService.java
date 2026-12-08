@@ -5,6 +5,7 @@ import com.zhanshuihua.meeting.ai.config.AiProperties;
 import com.zhanshuihua.meeting.common.BizException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
@@ -50,7 +51,11 @@ public class CloudTranscribeService implements TranscribeService {
 
     private final ObjectProvider<TranscribeService> engines;
     private final AiProperties props;
+    private final ObjectProvider<TencentFlashAsrClient> tencentProvider;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Value("${ai.asr.cloud.provider:${AI_ASR_CLOUD_PROVIDER:auto}}")
+    private String cloudProvider;
 
     @Value("${ai.asr.cloud.base-url:https://dashscope.aliyuncs.com}")
     private String baseUrl;
@@ -77,8 +82,82 @@ public class CloudTranscribeService implements TranscribeService {
     private volatile RestClient restClient;
 
     public CloudTranscribeService(ObjectProvider<TranscribeService> engines, AiProperties props) {
+        this(engines, props, null);
+    }
+
+    @Autowired
+    public CloudTranscribeService(ObjectProvider<TranscribeService> engines,
+                                  AiProperties props,
+                                  ObjectProvider<TencentFlashAsrClient> tencentProvider) {
         this.engines = engines;
         this.props = props;
+        this.tencentProvider = tencentProvider;
+    }
+
+    public boolean isCloudAsrActive() {
+        return useTencentReady() || useDashscopeReady();
+    }
+
+    public String activeAsrProvider() {
+        if (useTencentReady()) {
+            return "tencent";
+        }
+        if (useDashscopeReady()) {
+            return "dashscope";
+        }
+        return props.getAsr().getProvider();
+    }
+
+    public String activeAsrModel() {
+        if (useTencentReady()) {
+            return tencentProvider.getIfAvailable().engineType();
+        }
+        if (useDashscopeReady()) {
+            return model;
+        }
+        return props.getAsr().getModel();
+    }
+
+    public String activeAsrLabel() {
+        if (useTencentReady()) {
+            return "腾讯云 ASR · " + TencentFlashAsrClient.engineLabel(tencentProvider.getIfAvailable().engineType());
+        }
+        if (useDashscopeReady()) {
+            return "云端百炼 ASR";
+        }
+        if ("mock".equalsIgnoreCase(props.getAsr().getProvider())) {
+            return "模拟转写";
+        }
+        if (isForceLocal()) {
+            String langLabel = AsrEngineOptions.localLanguageLabel(props.getAsr().getLanguage());
+            if (!langLabel.isEmpty()) {
+                return "本地 Whisper · " + langLabel;
+            }
+        }
+        return "本地 Whisper";
+    }
+
+    private boolean isForceLocal() {
+        return props != null && props.getAsr() != null && props.getAsr().isForceLocal();
+    }
+
+    private boolean useTencentMode() {
+        if (isForceLocal()) {
+            return false;
+        }
+        TencentFlashAsrClient tencent = tencentProvider == null ? null : tencentProvider.getIfAvailable();
+        String providerMode = cloudProvider == null ? "auto" : cloudProvider.trim().toLowerCase();
+        return "tencent".equals(providerMode)
+                || ("auto".equals(providerMode) && tencent != null && tencent.isConfigured());
+    }
+
+    private boolean useTencentReady() {
+        TencentFlashAsrClient tencent = tencentProvider == null ? null : tencentProvider.getIfAvailable();
+        return useTencentMode() && tencent != null && tencent.isConfigured();
+    }
+
+    private boolean useDashscopeReady() {
+        return !isForceLocal() && !useTencentMode() && apiKey != null && !apiKey.isBlank();
     }
 
     @Override
@@ -88,10 +167,37 @@ public class CloudTranscribeService implements TranscribeService {
 
     @Override
     public TranscribeResult transcribeDetail(String audioPath) {
+        return transcribeDetail(audioPath, List.of());
+    }
+
+    @Override
+    public TranscribeResult transcribeDetail(String audioPath, List<String> hotwords) {
         Path source = Paths.get(audioPath).toAbsolutePath().normalize();
         if (!Files.exists(source)) {
             throw new BizException("音频文件不存在：" + audioPath);
         }
+        if (isForceLocal()) {
+            log.info("已切换为本地语音转写（language={}），直接使用本地引擎", props.getAsr().getLanguage());
+            return local().transcribeDetail(audioPath);
+        }
+        TencentFlashAsrClient tencent = tencentProvider == null ? null : tencentProvider.getIfAvailable();
+        if (useTencentMode()) {
+            if (tencent == null || !tencent.isConfigured()) {
+                log.warn("腾讯云 ASR 未完整配置，回退本地引擎");
+                return local().transcribeDetail(audioPath);
+            }
+            long start = System.currentTimeMillis();
+            try {
+                TranscribeResult result = tencent.transcribe(source, hotwords);
+                log.info("腾讯云听写完成，耗时 {}s，字数 {}",
+                        (System.currentTimeMillis() - start) / 1000.0, result.text().length());
+                return result;
+            } catch (Exception e) {
+                log.warn("腾讯云听写失败，回退本地引擎：{}", e.getMessage());
+                return local().transcribeDetail(audioPath);
+            }
+        }
+
         if (apiKey == null || apiKey.isBlank()) {
             log.warn("云端听写未配置 API Key，直接使用本地引擎");
             return local().transcribeDetail(audioPath);
@@ -125,7 +231,8 @@ public class CloudTranscribeService implements TranscribeService {
             if (text.toString().isBlank()) {
                 throw new BizException("云端听写结果为空，请检查录音是否有人声");
             }
-            return new TranscribeResult(text.toString(), objectMapper.writeValueAsString(segments));
+            return new TranscribeResult(text.toString(), objectMapper.writeValueAsString(segments),
+                    "云端百炼 ASR（" + model + "）");
         } finally {
             deleteQuietly(workDir);
         }

@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS meeting_file (
   error_msg     VARCHAR(500) NULL                     COMMENT '解析失败原因',
   content       LONGTEXT     NULL                     COMMENT '该文件的转写/正文，预览与批量生成使用',
   content_source VARCHAR(16) NULL                     COMMENT 'ASR/MANUAL',
+  asr_model     VARCHAR(128) NULL                     COMMENT '转写使用的 ASR 模型',
+  content_hash  VARCHAR(64)  NULL                     COMMENT '文件内容指纹 SHA-256',
   uploaded_by   BIGINT       NULL                     COMMENT '上传人 user_id',
   created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -21,5 +23,6 @@ CREATE TABLE IF NOT EXISTS meeting_file (
   KEY idx_meeting (meeting_id),
   KEY idx_category (category),
   KEY idx_parse_status (parse_status),
-  KEY idx_task_no (task_no)
+  KEY idx_task_no (task_no),
+  KEY idx_content_hash (content_hash)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='会议文件';

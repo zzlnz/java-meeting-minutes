@@ -305,11 +305,38 @@ public class MeetingService {
      * 上传录音只准备素材，不推进会议状态；会议结束仍由「结束会议」控制。
      */
     public void applyTranscript(Long meetingId, String transcript, String source) {
+        applyTranscript(meetingId, transcript, source, null);
+    }
+
+    public void applyTranscript(Long meetingId, String transcript, String source, String asrModel) {
         Meeting meeting = getMeeting(meetingId);
         if (!StringUtils.hasText(meeting.getTranscript())) {
             meeting.setTranscript(transcript);
             meeting.setTranscriptSource(source);
+            meeting.setTranscriptModel(asrModel);
             meetingMapper.updateById(meeting);
+        }
+    }
+
+    /** 覆写会议转写全文（用于多文件批量归并或显式解析新文件后同步全文），不推进会议状态。 */
+    public void replaceTranscript(Long meetingId, String transcript, String source) {
+        replaceTranscript(meetingId, transcript, source, null);
+    }
+
+    public void replaceTranscript(Long meetingId, String transcript, String source, String asrModel) {
+        if (!StringUtils.hasText(transcript)) {
+            return;
+        }
+        Meeting meeting = getMeeting(meetingId);
+        String prevModel = meeting.getTranscriptModel();
+        meeting.setTranscript(transcript);
+        meeting.setTranscriptSource(source);
+        meeting.setTranscriptModel(asrModel);
+        meetingMapper.updateById(meeting);
+        if (asrModel == null && StringUtils.hasText(prevModel)) {
+            meetingMapper.update(null, Wrappers.<Meeting>lambdaUpdate()
+                    .eq(Meeting::getId, meetingId)
+                    .set(Meeting::getTranscriptModel, null));
         }
     }
 
@@ -320,6 +347,7 @@ public class MeetingService {
         data.put("meetingId", id);
         data.put("transcript", meeting.getTranscript());
         data.put("source", meeting.getTranscriptSource());
+        data.put("asrModel", meeting.getTranscriptModel());
         return data;
     }
 
@@ -418,6 +446,8 @@ public class MeetingService {
             vo.setAudioSize(meeting.getAudioSize());
             vo.setHasAudio(StringUtils.hasText(meeting.getAudioPath()));
             vo.setHasTranscript(StringUtils.hasText(meeting.getTranscript()));
+            vo.setTranscriptSource(meeting.getTranscriptSource());
+            vo.setTranscriptModel(meeting.getTranscriptModel());
             vo.setCreatedAt(meeting.getCreatedAt());
 
             List<MeetingParticipant> ps = partsByMeeting.getOrDefault(meeting.getId(), List.of());

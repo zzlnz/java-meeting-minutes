@@ -75,12 +75,18 @@ ai:
     ffmpeg: ffmpeg
     initial-prompt: "参会人：张三、李四、王五；王五负责测试用例；术语：联调、接口文档、验证码、待办、JWT、鉴权、测试用例、前端页面、导出PDF"
     timeout-seconds: 600
+    tencent:
+      app-id: "${AI_ASR_TENCENT_APP_ID:}"
+      secret-id: "${AI_ASR_TENCENT_SECRET_ID:}"
+      secret-key: "${AI_ASR_TENCENT_SECRET_KEY:}"
+      engine-type: "${AI_ASR_TENCENT_ENGINE_TYPE:16k_zh}"
+      hotwords: "${AI_ASR_TENCENT_HOTWORDS:${ai.asr.cloud.hotwords:}}"
   llm:
     # ollama=本地；cloud=OpenAI 兼容云端（DashScope / DeepSeek / 火山方舟等）
     # 切换示例：AI_LLM_PROVIDER=cloud AI_LLM_BASE_URL=... AI_LLM_MODEL=... AI_LLM_API_KEY=...
     provider: "${AI_LLM_PROVIDER:ollama}"
     base-url: "${AI_LLM_BASE_URL:http://127.0.0.1:11434}"
-    model: "${AI_LLM_MODEL:qwen3.5:9b}"
+    model: "${AI_LLM_MODEL:MiniCPM5-15B-A2.5B}"
     api-key: "${AI_LLM_API_KEY:}"
     json-mode: "${AI_LLM_JSON_MODE:true}"
     # 前端保存的运行时配置；文件存在时优先于上面的环境变量
@@ -88,16 +94,16 @@ ai:
     timeout-seconds: 300
     num-ctx: 16384
     temperature: 0.1
-    chunk-size: 1200
-    chunk-overlap: 100
+    chunk-size: ${AI_LLM_CHUNK_SIZE:4500}
+    chunk-overlap: ${AI_LLM_CHUNK_OVERLAP:200}
 
 logging:
   level:
     com.zhanshuihua.meeting: info
-    com.zhanshuihua.meeting.ai: debug
-    com.zhanshuihua.meeting.meeting.mapper: debug
-    com.zhanshuihua.meeting.todo.mapper: debug
-    com.zhanshuihua.meeting.file.mapper: debug
-    com.zhanshuihua.meeting.minutes.mapper: debug
-    com.zhanshuihua.meeting.notify.mapper: debug
-    com.zhanshuihua.meeting.org.mapper: debug
+    com.zhanshuihua.meeting.ai: info
+    com.zhanshuihua.meeting.meeting.mapper: info
+    com.zhanshuihua.meeting.todo.mapper: info
+    com.zhanshuihua.meeting.file.mapper: info
+    com.zhanshuihua.meeting.minutes.mapper: info
+    com.zhanshuihua.meeting.notify.mapper: info
+    com.zhanshuihua.meeting.org.mapper: info

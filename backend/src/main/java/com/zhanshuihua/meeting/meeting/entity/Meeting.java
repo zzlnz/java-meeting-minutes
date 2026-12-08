@@ -29,6 +29,7 @@ public class Meeting {
     private Long audioSize;
     private String transcript;
     private String transcriptSource;
+    private String transcriptModel;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

@@ -4,11 +4,13 @@ import com.zhanshuihua.meeting.ai.config.AiProperties;
 import com.zhanshuihua.meeting.common.BizException;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -63,13 +65,17 @@ public class OllamaLlmClient implements LlmClient {
 
         long start = System.currentTimeMillis();
         try {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> resp = restClient.post()
-                    .uri("/api/chat")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(body)
-                    .retrieve()
-                    .body(Map.class);
+            Map<String, Object> resp;
+            try {
+                resp = postChat(body);
+            } catch (HttpClientErrorException e) {
+                if (isThinkUnsupported(e)) {
+                    body.remove("think");
+                    resp = postChat(body);
+                } else {
+                    throw e;
+                }
+            }
 
             if (resp == null || resp.get("message") == null) {
                 throw new BizException("模型返回为空");
@@ -87,6 +93,24 @@ public class OllamaLlmClient implements LlmClient {
             throw new BizException("调用本地模型失败：" + e.getMessage()
                     + "（请确认 Ollama 已启动且已 pull " + props.getLlm().getModel() + "）");
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> postChat(Map<String, Object> body) {
+        return restClient.post()
+                .uri("/api/chat")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .retrieve()
+                .body(Map.class);
+    }
+
+    private boolean isThinkUnsupported(HttpClientErrorException e) {
+        String body = e.getResponseBodyAsString();
+        String msg = e.getMessage();
+        String combined = ((body == null ? "" : body) + " " + (msg == null ? "" : msg))
+                .toLowerCase(Locale.ROOT);
+        return combined.contains("does not support thinking");
     }
 
     private int toInt(Object o) {

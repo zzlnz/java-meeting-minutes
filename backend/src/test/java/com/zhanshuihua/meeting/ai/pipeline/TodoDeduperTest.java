@@ -63,6 +63,29 @@ class TodoDeduperTest {
         assertEquals("完成接口文档", result.get(0).getContent());
     }
 
+    @Test
+    @DisplayName("人名前缀与目的从句同义待办合并并互补保留负责人和截止时间")
+    void mergesPrefixDuplicateAndPreservesFields() {
+        TodoDraft withoutAssignee = draft("对接业务部门收集需求反馈，统一确认和记录，避免信息不对等。");
+        withoutAssignee.setPriority("NORMAL");
+
+        TodoDraft withAssignee = draft("赵敏统一对接业务部门，收集需求反馈并记录。");
+        withAssignee.setAssigneeId(5L);
+        withAssignee.setAssigneeName("赵敏");
+        java.time.LocalDateTime due = java.time.LocalDateTime.of(2026, 12, 11, 18, 0);
+        withAssignee.setDueTime(due);
+        withAssignee.setPriority("HIGH");
+
+        List<TodoDraft> result = deduper.dedupe(List.of(withoutAssignee, withAssignee), List.of("赵敏"));
+
+        assertEquals(1, result.size());
+        assertEquals("对接业务部门收集需求反馈，统一确认和记录，避免信息不对等。", result.get(0).getContent());
+        assertEquals(5L, result.get(0).getAssigneeId());
+        assertEquals("赵敏", result.get(0).getAssigneeName());
+        assertEquals(due, result.get(0).getDueTime());
+        assertEquals("HIGH", result.get(0).getPriority());
+    }
+
     private TodoDraft draft(String content) {
         TodoDraft draft = new TodoDraft();
         draft.setContent(content);

@@ -276,6 +276,104 @@ class TodoServiceTest {
         verify(todoMapper).deleteBatchIds(List.of(1L));
     }
 
+    @Test
+    @DisplayName("跨版本AI草稿和手工草稿参与防重")
+    void createAiTodosSkipsCrossVersionAndManualDrafts() {
+        TodoItem otherVersionAi = aiTodo(1L, 6L, "DRAFT", "完成客户信息模块接口设计文档");
+        TodoItem manualDraft = aiTodo(2L, 7L, "DRAFT", "整理本周测试问题清单并推动开发修复");
+        manualDraft.setSource("MANUAL");
+        when(todoMapper.selectList(any())).thenReturn(List.of(otherVersionAi, manualDraft));
+
+        int count = service.createAiTodos(9L, 7L, List.of(
+                draft("完成客户信息模块接口设计文档。"),
+                draft("整理本周测试问题清单并推动开发修复。"),
+                draft("补充上线检查清单")), 1L);
+
+        assertEquals(1, count);
+        verify(todoMapper, times(1)).insert(any(TodoItem.class));
+        verify(todoMapper, never()).deleteBatchIds(any());
+    }
+
+    @Test
+    @DisplayName("已取消待办不阻断重新生成")
+    void createAiTodosAllowsRegeneratingCancelledTodo() {
+        TodoItem cancelled = aiTodo(1L, 6L, "DISPATCHED", "完成接口联调");
+        cancelled.setStatus("CANCELLED");
+        when(todoMapper.selectList(any())).thenReturn(List.of(cancelled));
+
+        int count = service.createAiTodos(9L, 7L, List.of(draft("完成接口联调")), 1L);
+
+        assertEquals(1, count);
+        verify(todoMapper, times(1)).insert(any(TodoItem.class));
+    }
+
+    @Test
+    @DisplayName("已派发待办与带人名前缀新草稿近似重复时跳过")
+    void createAiTodosSkipsNearDuplicateWithNamePrefix() {
+        TodoItem dispatched = aiTodo(2L, 7L, "DISPATCHED",
+                "对接业务部门收集需求反馈，统一确认和记录，避免信息不对等。");
+        dispatched.setAssigneeId(5L);
+        when(todoMapper.selectList(any())).thenReturn(List.of(dispatched));
+        SysUser zhaomin = user(5L, "MANAGER");
+        zhaomin.setName("赵敏");
+        when(userMapper.selectBatchIds(any())).thenReturn(List.of(zhaomin));
+
+        TodoDraft incoming = draft("赵敏统一对接业务部门，收集需求反馈并记录。");
+        incoming.setAssigneeId(5L);
+        incoming.setAssigneeName("赵敏");
+
+        int count = service.createAiTodos(9L, 7L, List.of(incoming), 1L);
+
+        assertEquals(0, count);
+        verify(todoMapper, never()).insert(any(TodoItem.class));
+    }
+
+    @Test
+    @DisplayName("单次传入重复草稿仅落库一条")
+    void createAiTodosDeduplicatesWithinSameBatch() {
+        when(todoMapper.selectList(any())).thenReturn(List.of());
+
+        int count = service.createAiTodos(9L, 7L, List.of(
+                draft("输出项目周报"),
+                draft("输出项目周报。")), 1L);
+
+        assertEquals(1, count);
+        verify(todoMapper, times(1)).insert(any(TodoItem.class));
+    }
+
+    @Test
+    @DisplayName("已派发精简版和手工草稿与重跑AI扩写版重复时均跳过")
+    void createAiTodosSkipsExpandedRewriteOfDispatchedAndManual() {
+        TodoItem dispatched = aiTodo(1L, 7L, "DISPATCHED",
+                "统筹本次办公流程优化全部工作，制定整体优化方案，把控所有任务进度");
+        dispatched.setAssigneeId(2L);
+
+        TodoItem manualDraft = aiTodo(2L, 7L, "DRAFT",
+                "张三梳理团队日常办公对接流程，制定标准化办公对接制度，确保全员遵守");
+        manualDraft.setSource("MANUAL");
+        manualDraft.setAssigneeId(2L);
+
+        when(todoMapper.selectList(any())).thenReturn(List.of(dispatched, manualDraft));
+        SysUser zhangsan = user(2L, "MANAGER");
+        zhangsan.setName("张三");
+        when(userMapper.selectBatchIds(any())).thenReturn(List.of(zhangsan));
+
+        TodoDraft expanded1 = draft(
+                "统筹本次办公流程优化全部工作，制定整体优化方案，把控所有任务进度，定期汇总工作完成情况，协调解决全员工作对接中的各类问题。");
+        expanded1.setAssigneeId(2L);
+        expanded1.setAssigneeName("张三");
+
+        TodoDraft expanded2 = draft(
+                "梳理团队日常办公对接流程，制定标准化办公对接制度，明确工作汇报、任务交接、跨人协作的统一规范，落地执行并监督全员遵守。");
+        expanded2.setAssigneeId(2L);
+        expanded2.setAssigneeName("张三");
+
+        int count = service.createAiTodos(9L, 7L, List.of(expanded1, expanded2, draft("新增独立任务")), 1L);
+
+        assertEquals(1, count);
+        verify(todoMapper, times(1)).insert(any(TodoItem.class));
+    }
+
     private TodoItem aiTodo(Long id, Long minutesId, String dispatchStatus, String content) {
         TodoItem todo = new TodoItem();
         todo.setId(id);

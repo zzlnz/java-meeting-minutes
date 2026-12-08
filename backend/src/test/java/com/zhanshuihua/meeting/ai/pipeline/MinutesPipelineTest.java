@@ -51,6 +51,21 @@ class MinutesPipelineTest {
         assertEquals(2, result.getDecisions().size());
     }
 
+    @Test
+    @DisplayName("近义议题标题自动合并并保留更完整结论与来源并集")
+    void mergesNearDuplicateTopics() {
+        AiMinutesJson json = baseJson();
+        json.getTopics().add(topic("项目开发分工与交付节点安排", "前后端分头推进", "a.txt"));
+        json.getTopics().add(topic("项目开发分工及交付节点安排", "前端本周完成联调，后端下周一压测上线", "b.txt"));
+        json.getTopics().add(topic("线上告警与值班规范", "核心接口异常 15 分钟内响应", "b.txt"));
+
+        NormalizedMinutes result = pipeline.normalize(json, new Meeting(), List.of(), "文本");
+
+        assertEquals(2, result.getTopics().size());
+        assertEquals("前端本周完成联调，后端下周一压测上线", result.getTopics().get(0).getConclusion());
+        assertEquals(List.of("a.txt", "b.txt"), result.getTopics().get(0).getSourceFiles());
+    }
+
     private AiMinutesJson baseJson() {
         AiMinutesJson json = new AiMinutesJson();
         json.setSummary("会议摘要");
@@ -59,6 +74,14 @@ class MinutesPipelineTest {
         json.setTodos(new ArrayList<>());
         json.setConflicts(new ArrayList<>());
         return json;
+    }
+
+    private AiMinutesJson.Topic topic(String title, String conclusion, String source) {
+        AiMinutesJson.Topic topic = new AiMinutesJson.Topic();
+        topic.setTitle(title);
+        topic.setConclusion(conclusion);
+        topic.setSourceFiles(new ArrayList<>(List.of(source)));
+        return topic;
     }
 
     private AiMinutesJson.Decision decision(String content, String source) {

@@ -1,7 +1,10 @@
 package com.zhanshuihua.meeting.ai.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zhanshuihua.meeting.ai.asr.AsrEngineOptions;
+import com.zhanshuihua.meeting.ai.asr.TencentFlashAsrClient;
 import com.zhanshuihua.meeting.ai.config.AiProperties;
+import com.zhanshuihua.meeting.ai.dto.AiAsrTestVO;
 import com.zhanshuihua.meeting.ai.dto.AiLlmSettingsForm;
 import com.zhanshuihua.meeting.ai.dto.AiLlmSettingsVO;
 import com.zhanshuihua.meeting.ai.dto.AiLlmTestVO;
@@ -14,6 +17,7 @@ import com.zhanshuihua.meeting.org.mapper.SysUserMapper;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
@@ -21,6 +25,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -29,7 +34,9 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -43,12 +50,13 @@ import java.util.concurrent.atomic.AtomicLong;
 public class AiLlmSettingsService {
 
     private static final String DEFAULT_LOCAL_URL = "http://127.0.0.1:11434";
-    private static final String DEFAULT_LOCAL_MODEL = "qwen3.5:9b";
+    private static final String DEFAULT_LOCAL_MODEL = "MiniCPM5-15B-A2.5B";
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final AiProperties aiProperties;
     private final SysUserMapper userMapper;
     private final ObjectMapper objectMapper;
+    private final ObjectProvider<TencentFlashAsrClient> tencentAsrProvider;
 
     @Value("${ai.llm.settings-file:${user.home}/.meeting-ai/llm-config.json}")
     private String settingsFile;
@@ -63,6 +71,7 @@ public class AiLlmSettingsService {
                             String cloudModel,
                             String cloudApiKey,
                             boolean jsonMode,
+                            String asrEngineType,
                             String updatedAt) {
     }
 
@@ -76,6 +85,7 @@ public class AiLlmSettingsService {
         private String cloudModel;
         private String cloudApiKey;
         private Boolean jsonMode = true;
+        private String asrEngineType;
         private String updatedAt;
     }
 
@@ -155,7 +165,150 @@ public class AiLlmSettingsService {
             vo.setSuccess(false);
             vo.setMessage(e.getMessage() == null ? "连接失败" : e.getMessage());
         }
+        vo.setAsr(runAsrTest(candidate.asrEngineType()));
         return vo;
+    }
+
+    /**
+     * 单独测试语音转写语种连接（腾讯云 ASR 真实探测或本地 Whisper 环境检查），不依赖云端 LLM Key。
+     */
+    public AiAsrTestVO testAsr(AiLlmSettingsForm form, Long operatorId) {
+        assertAdmin(operatorId);
+        Snapshot base = current == null ? snapshotFromProperties() : current;
+        String engine = (form != null && StringUtils.hasText(form.getAsrEngineType()))
+                ? AsrEngineOptions.canonicalize(form.getAsrEngineType())
+                : firstNonBlank(base.asrEngineType(), defaultAsrEngine());
+        if (!AsrEngineOptions.isSupported(engine)) {
+            throw new BizException("不支持的语音识别引擎：" + engine);
+        }
+        return runAsrTest(engine);
+    }
+
+    private AiAsrTestVO runAsrTest(String engine) {
+        String canonical = AsrEngineOptions.canonicalize(engine);
+        if (AsrEngineOptions.isLocalEngine(canonical)) {
+            return testLocalAsr(canonical);
+        }
+        return testTencentAsr(canonical);
+    }
+
+    private AiAsrTestVO testTencentAsr(String engine) {
+        AiAsrTestVO vo = new AiAsrTestVO();
+        vo.setProvider("tencent");
+        vo.setEngineType(engine);
+        vo.setLabel(AsrEngineOptions.engineLabel(engine));
+        long start = System.currentTimeMillis();
+        TencentFlashAsrClient tencent = tencentAsrProvider == null ? null : tencentAsrProvider.getIfAvailable();
+        if (tencent == null || !tencent.isConfigured()) {
+            vo.setSuccess(false);
+            vo.setMessage("腾讯云 ASR 未配置 SecretId / SecretKey");
+            vo.setLatencyMs(System.currentTimeMillis() - start);
+            return vo;
+        }
+        try {
+            long taskId = tencent.testConnection(engine);
+            vo.setSuccess(true);
+            vo.setMessage("连接成功");
+            vo.setDetail("TaskId=" + taskId);
+        } catch (Exception e) {
+            vo.setSuccess(false);
+            vo.setMessage(e.getMessage() == null ? "连接失败" : e.getMessage());
+        }
+        vo.setLatencyMs(System.currentTimeMillis() - start);
+        return vo;
+    }
+
+    private AiAsrTestVO testLocalAsr(String engine) {
+        AiAsrTestVO vo = new AiAsrTestVO();
+        AiProperties.Asr asrProps = aiProperties.getAsr();
+        String provider = asrProps == null || !StringUtils.hasText(asrProps.getProvider())
+                ? "whisper" : asrProps.getProvider().trim();
+        vo.setProvider(provider);
+        vo.setEngineType(engine);
+        vo.setLabel(AsrEngineOptions.engineLabel(engine));
+        long start = System.currentTimeMillis();
+
+        if ("mock".equalsIgnoreCase(provider)) {
+            vo.setSuccess(true);
+            vo.setMessage("模拟转写已就绪");
+            vo.setLabel("模拟转写");
+            vo.setLatencyMs(System.currentTimeMillis() - start);
+            return vo;
+        }
+
+        String python = asrProps == null ? "" : firstNonBlank(asrProps.getPython(), "python");
+        String script = asrProps == null ? "" : firstNonBlank(asrProps.getScript(), "./asr/transcribe.py");
+        String ffmpeg = asrProps == null ? "ffmpeg" : firstNonBlank(asrProps.getFfmpeg(), "ffmpeg");
+
+        Path scriptPath = AsrEngineOptions.resolveScriptPath(script);
+        if (scriptPath == null) {
+            vo.setSuccess(false);
+            vo.setMessage("转写脚本不存在：" + script);
+            vo.setLatencyMs(System.currentTimeMillis() - start);
+            return vo;
+        }
+        if ((python.contains("/") || python.contains("\\")) && !Files.isRegularFile(Path.of(python))) {
+            vo.setSuccess(false);
+            vo.setMessage("Python 解释器不存在：" + python);
+            vo.setLatencyMs(System.currentTimeMillis() - start);
+            return vo;
+        }
+
+        String ffmpegErr = runProbe(List.of(ffmpeg, "-version"), 5);
+        if (ffmpegErr != null) {
+            vo.setSuccess(false);
+            vo.setMessage("ffmpeg 不可用：" + ffmpegErr);
+            vo.setLatencyMs(System.currentTimeMillis() - start);
+            return vo;
+        }
+
+        String whisperModule = script.contains("faster") ? "faster_whisper" : "mlx_whisper";
+        String pyErr = runProbe(List.of(python, "-c", "import " + whisperModule), 15);
+        if (pyErr != null) {
+            vo.setSuccess(false);
+            vo.setMessage("本地 Whisper 依赖未就绪（" + whisperModule + "）：" + pyErr);
+            vo.setLatencyMs(System.currentTimeMillis() - start);
+            return vo;
+        }
+
+        vo.setSuccess(true);
+        vo.setMessage("本地环境就绪");
+        vo.setDetail("python / ffmpeg / " + whisperModule + " 正常");
+        vo.setLatencyMs(System.currentTimeMillis() - start);
+        return vo;
+    }
+
+    String runProbe(List<String> cmd, int timeoutSeconds) {
+        Path logFile = null;
+        try {
+            logFile = Files.createTempFile("asr-probe-", ".log");
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.environment().put("PYTHONIOENCODING", "utf-8");
+            pb.redirectErrorStream(true);
+            pb.redirectOutput(logFile.toFile());
+            Process process = pb.start();
+            boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly();
+                process.waitFor(2, TimeUnit.SECONDS);
+                return "检测超时（" + timeoutSeconds + "s）";
+            }
+            if (process.exitValue() != 0) {
+                String msg = Files.readString(logFile, StandardCharsets.UTF_8).trim();
+                return shorten(msg.isEmpty() ? "退出码 " + process.exitValue() : msg, 120);
+            }
+            return null;
+        } catch (Exception e) {
+            return shorten(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage(), 120);
+        } finally {
+            if (logFile != null) {
+                try {
+                    Files.deleteIfExists(logFile);
+                } catch (IOException ignored) {
+                    // 临时探测日志清理失败不影响主流程
+                }
+            }
+        }
     }
 
     private Snapshot merge(AiLlmSettingsForm form, Snapshot base) {
@@ -177,8 +330,11 @@ public class AiLlmSettingsService {
             apiKey = "";
         }
         boolean jsonMode = form.getJsonMode() == null ? base.jsonMode() : form.getJsonMode();
+        String asrEngineType = StringUtils.hasText(form.getAsrEngineType())
+                ? AsrEngineOptions.canonicalize(form.getAsrEngineType())
+                : base.asrEngineType();
         return new Snapshot(provider, localBaseUrl, localModel, cloudBaseUrl, cloudModel,
-                apiKey, jsonMode, TIME_FMT.format(LocalDateTime.now()));
+                apiKey, jsonMode, asrEngineType, TIME_FMT.format(LocalDateTime.now()));
     }
 
     private void validate(Snapshot s) {
@@ -192,6 +348,9 @@ public class AiLlmSettingsService {
         } else {
             requireUrl(s.localBaseUrl(), "本地 Ollama 地址");
             requireText(s.localModel(), "本地模型名");
+        }
+        if (StringUtils.hasText(s.asrEngineType()) && !AsrEngineOptions.isSupported(s.asrEngineType())) {
+            throw new BizException("不支持的语音识别引擎：" + s.asrEngineType());
         }
     }
 
@@ -308,6 +467,8 @@ public class AiLlmSettingsService {
                 firstNonBlank(stored.getCloudModel(), ""),
                 firstNonBlank(stored.getCloudApiKey(), ""),
                 stored.getJsonMode() == null || stored.getJsonMode(),
+                AsrEngineOptions.canonicalize(
+                        firstNonBlank(stored.getAsrEngineType(), defaultAsrEngine())),
                 stored.getUpdatedAt());
     }
 
@@ -320,6 +481,7 @@ public class AiLlmSettingsService {
         stored.setCloudModel(s.cloudModel());
         stored.setCloudApiKey(s.cloudApiKey());
         stored.setJsonMode(s.jsonMode());
+        stored.setAsrEngineType(s.asrEngineType());
         stored.setUpdatedAt(s.updatedAt());
         return stored;
     }
@@ -334,7 +496,15 @@ public class AiLlmSettingsService {
                 cloud ? firstNonBlank(llm.getBaseUrl(), "") : "",
                 cloud ? firstNonBlank(llm.getModel(), "") : "",
                 cloud ? firstNonBlank(llm.getApiKey(), "") : "",
-                llm.isJsonMode(), null);
+                llm.isJsonMode(), defaultAsrEngine(), null);
+    }
+
+    private String defaultAsrEngine() {
+        if (aiProperties.getAsr() != null && aiProperties.getAsr().isForceLocal()) {
+            return AsrEngineOptions.fromWhisperLanguage(aiProperties.getAsr().getLanguage());
+        }
+        TencentFlashAsrClient client = tencentAsrProvider == null ? null : tencentAsrProvider.getIfAvailable();
+        return client != null ? client.engineType() : "16k_zh";
     }
 
     private void apply(Snapshot s) {
@@ -351,6 +521,16 @@ public class AiLlmSettingsService {
             llm.setApiKey("");
         }
         llm.setJsonMode(s.jsonMode());
+        if (AsrEngineOptions.isLocalEngine(s.asrEngineType())) {
+            aiProperties.getAsr().setForceLocal(true);
+            aiProperties.getAsr().setLanguage(AsrEngineOptions.toWhisperLanguage(s.asrEngineType()));
+        } else {
+            aiProperties.getAsr().setForceLocal(false);
+            TencentFlashAsrClient tencent = tencentAsrProvider == null ? null : tencentAsrProvider.getIfAvailable();
+            if (tencent != null && StringUtils.hasText(s.asrEngineType())) {
+                tencent.updateEngineType(s.asrEngineType());
+            }
+        }
         version.incrementAndGet();
     }
 
@@ -364,6 +544,7 @@ public class AiLlmSettingsService {
         vo.setJsonMode(s.jsonMode());
         vo.setApiKeyConfigured(StringUtils.hasText(s.cloudApiKey()));
         vo.setApiKeyMasked(mask(s.cloudApiKey()));
+        vo.setAsrEngineType(s.asrEngineType());
         vo.setUpdatedAt(s.updatedAt());
         return vo;
     }

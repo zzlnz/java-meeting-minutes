@@ -16,4 +16,6 @@ public class AiStatusVO {
     private boolean apiKeyConfigured;
     private String asrProvider;
     private String asrModel;
+    private boolean asrCloud;
+    private String asrLabel;
 }
