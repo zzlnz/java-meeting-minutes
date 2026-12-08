@@ -25,6 +25,8 @@ public class MeetingMinutes {
     private String sourceFiles;
     /** 跨文件冲突 JSON 数组 */
     private String conflicts;
+    /** 分块抽取缺口 JSON 数组：某几块失败时记录，其余照常生成 */
+    private String gaps;
     private Long createdBy;
     private Long publishedBy;
     private LocalDateTime publishedAt;

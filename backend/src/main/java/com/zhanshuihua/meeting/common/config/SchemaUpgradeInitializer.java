@@ -21,6 +21,7 @@ public class SchemaUpgradeInitializer {
     public void init() {
         addColumn("meeting", "template_type", "VARCHAR(24) NOT NULL DEFAULT 'GENERAL'");
         addColumn("meeting_file", "transcript_segments", "LONGTEXT NULL");
+        addColumn("meeting_minutes", "gaps", "LONGTEXT NULL COMMENT '分块抽取缺口 JSON 数组'");
         log.info("增量表结构检查完成");
     }
 

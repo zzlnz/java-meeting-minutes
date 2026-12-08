@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.zhanshuihua.meeting.ai.dto.BatchSourceFile;
+import com.zhanshuihua.meeting.ai.dto.ChunkGap;
 import com.zhanshuihua.meeting.ai.pipeline.AiMinutesJson;
 import com.zhanshuihua.meeting.ai.pipeline.NormalizedMinutes;
 import com.zhanshuihua.meeting.common.AuditService;
@@ -86,15 +87,17 @@ public class MinutesService {
 
     /** AI 流水线跑完后落草稿，不直接发布 */
     public Long saveAiDraft(Long meetingId, NormalizedMinutes normalized, Long taskId) {
-        return saveAiDraft(meetingId, normalized, taskId, null, null, null);
+        return saveAiDraft(meetingId, normalized, taskId, null, null, null, null);
     }
 
-    /** 批量生成：额外保存来源文件、跨文件冲突和批次任务号 */
+    /** 批量生成：额外保存来源文件、跨文件冲突、批次任务号和分块缺口 */
     public Long saveAiDraft(Long meetingId, NormalizedMinutes normalized, Long taskId,
                             List<BatchSourceFile> sourceFiles,
                             List<AiMinutesJson.Conflict> conflicts,
-                            String batchTaskNo) {
-        MeetingMinutes minutes = newMeetingMinutes(meetingId, 1L);
+                            String batchTaskNo,
+                            List<ChunkGap> gaps) {
+        MeetingMinutes reusable = findReusableAiDraft(meetingId);
+        MeetingMinutes minutes = reusable != null ? reusable : newMeetingMinutes(meetingId, 1L);
         minutes.setSource("AI");
         minutes.setSummary(normalized.getSummary());
         minutes.setBatchTaskNo(batchTaskNo);
@@ -107,13 +110,33 @@ public class MinutesService {
             if (conflicts != null) {
                 minutes.setConflicts(objectMapper.writeValueAsString(conflicts));
             }
+            if (gaps != null && !gaps.isEmpty()) {
+                minutes.setGaps(objectMapper.writeValueAsString(gaps));
+            }
         } catch (Exception e) {
             throw new BizException("纪要序列化失败");
         }
-        minutesMapper.insert(minutes);
-        log.info("AI 纪要草稿已落库 minutesId={} meetingId={} taskId={} batch={}",
-                minutes.getId(), meetingId, taskId, batchTaskNo);
+        if (reusable != null) {
+            minutesMapper.updateById(minutes);
+        } else {
+            minutesMapper.insert(minutes);
+        }
+        log.info("AI 纪要草稿已落库 minutesId={} meetingId={} taskId={} batch={} reused={}",
+                minutes.getId(), meetingId, taskId, batchTaskNo, reusable != null);
         return minutes.getId();
+    }
+
+    /** 未发布的 AI 草稿只保留一份：重新生成覆盖它，而不是堆版本。已发布与人工纪要一律不碰。 */
+    private MeetingMinutes findReusableAiDraft(Long meetingId) {
+        List<MeetingMinutes> list = minutesMapper.selectList(Wrappers.<MeetingMinutes>lambdaQuery()
+                .eq(MeetingMinutes::getMeetingId, meetingId)
+                .orderByDesc(MeetingMinutes::getVersion));
+        for (MeetingMinutes minutes : list) {
+            if ("AI".equals(minutes.getSource()) && "DRAFT".equals(minutes.getConfirmStatus())) {
+                return minutes;
+            }
+        }
+        return null;
     }
 
     public MeetingMinutes latest(Long meetingId) {

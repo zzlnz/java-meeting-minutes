@@ -2,6 +2,7 @@ package com.zhanshuihua.meeting.todo.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.zhanshuihua.meeting.ai.pipeline.TodoDraft;
 import com.zhanshuihua.meeting.common.AuditService;
 import com.zhanshuihua.meeting.common.BizException;
 import com.zhanshuihua.meeting.meeting.mapper.MeetingMapper;
@@ -17,6 +18,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -26,6 +29,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -219,6 +224,74 @@ class TodoServiceTest {
                 () -> service.changeStatus(1L, "CANCELLED", 2L));
 
         assertEquals(400, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("重新生成时跳过与已派发待办同内容的草稿")
+    void createAiTodosSkipsContentAlreadyDispatched() {
+        TodoItem dispatched = aiTodo(2L, 7L, "DISPATCHED", "完成接口文档");
+        when(todoMapper.selectList(any())).thenReturn(List.of(dispatched));
+
+        int count = service.createAiTodos(9L, 7L,
+                List.of(draft("完成接口文档"), draft("补齐测试用例")), 1L);
+
+        assertEquals(1, count);
+        verify(todoMapper, times(1)).insert(any(TodoItem.class));
+    }
+
+    @Test
+    @DisplayName("重新生成时跳过与已派发待办近似重复的草稿")
+    void createAiTodosSkipsNearDuplicateOfDispatched() {
+        TodoItem dispatched = aiTodo(2L, 7L, "DISPATCHED",
+                "对接业务部门收集需求反馈，统一确认和记录，避免信息不对等。");
+        when(todoMapper.selectList(any())).thenReturn(List.of(dispatched));
+
+        int count = service.createAiTodos(9L, 7L,
+                List.of(draft("对接业务部门收集需求反馈，统一确认和记录，避免信息不对齐。")), 1L);
+
+        assertEquals(0, count);
+        verify(todoMapper, never()).insert(any(TodoItem.class));
+    }
+
+    @Test
+    @DisplayName("重新生成时删除同纪要下未派发的 AI 草稿")
+    void createAiTodosDeletesUndispatchedDrafts() {
+        TodoItem oldDraft = aiTodo(1L, 7L, "DRAFT", "旧草稿");
+        when(todoMapper.selectList(any())).thenReturn(List.of(oldDraft));
+
+        service.createAiTodos(9L, 7L, List.of(draft("新草稿")), 1L);
+
+        verify(todoMapper).deleteBatchIds(List.of(1L));
+    }
+
+    @Test
+    @DisplayName("重新生成时不删除已派发的待办")
+    void createAiTodosKeepsDispatchedTodos() {
+        TodoItem oldDraft = aiTodo(1L, 7L, "DRAFT", "旧草稿");
+        TodoItem dispatched = aiTodo(2L, 7L, "DISPATCHED", "已派发的事");
+        when(todoMapper.selectList(any())).thenReturn(List.of(oldDraft, dispatched));
+
+        service.createAiTodos(9L, 7L, List.of(draft("新草稿")), 1L);
+
+        verify(todoMapper).deleteBatchIds(List.of(1L));
+    }
+
+    private TodoItem aiTodo(Long id, Long minutesId, String dispatchStatus, String content) {
+        TodoItem todo = new TodoItem();
+        todo.setId(id);
+        todo.setMeetingId(9L);
+        todo.setMinutesId(minutesId);
+        todo.setSource("AI");
+        todo.setDispatchStatus(dispatchStatus);
+        todo.setStatus("PENDING");
+        todo.setContent(content);
+        return todo;
+    }
+
+    private TodoDraft draft(String content) {
+        TodoDraft draft = new TodoDraft();
+        draft.setContent(content);
+        return draft;
     }
 
     private TodoDispatchForm dispatchForm(Long assigneeId) {

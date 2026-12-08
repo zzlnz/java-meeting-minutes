@@ -1,5 +1,6 @@
 package com.zhanshuihua.meeting.minutes.service;
 
+import com.zhanshuihua.meeting.ai.pipeline.NormalizedMinutes;
 import com.zhanshuihua.meeting.common.AuditService;
 import com.zhanshuihua.meeting.common.BizException;
 import com.zhanshuihua.meeting.meeting.entity.Meeting;
@@ -20,7 +21,9 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -146,6 +149,62 @@ class MinutesServiceTest {
         MinutesForm f = new MinutesForm();
         f.setSummary(summary);
         return f;
+    }
+
+    @Test
+    @DisplayName("已有 AI 草稿时原地更新，不新建版本")
+    void saveAiDraftReusesExistingDraft() {
+        MeetingMinutes existing = aiMinutes("DRAFT", 3);
+        when(minutesMapper.selectList(any())).thenReturn(List.of(existing));
+
+        Long id = service.saveAiDraft(1L, normalized("新摘要"), 99L);
+
+        assertEquals(1L, id);
+        assertEquals(3, existing.getVersion());
+        assertEquals("新摘要", existing.getSummary());
+        verify(minutesMapper).updateById(existing);
+        verify(minutesMapper, never()).insert(any(MeetingMinutes.class));
+    }
+
+    @Test
+    @DisplayName("AI 纪要已发布时新建版本，不覆盖")
+    void saveAiDraftDoesNotOverwritePublished() {
+        when(minutesMapper.selectList(any())).thenReturn(List.of(aiMinutes("PUBLISHED", 2)));
+
+        service.saveAiDraft(1L, normalized("新摘要"), 99L);
+
+        verify(minutesMapper).insert(any(MeetingMinutes.class));
+        verify(minutesMapper, never()).updateById(any(MeetingMinutes.class));
+    }
+
+    @Test
+    @DisplayName("人工草稿不被 AI 覆盖")
+    void saveAiDraftDoesNotOverwriteManualDraft() {
+        MeetingMinutes manual = minutes("DRAFT", "人工摘要");
+        manual.setSource("MANUAL");
+        manual.setVersion(1);
+        when(minutesMapper.selectList(any())).thenReturn(List.of(manual));
+
+        service.saveAiDraft(1L, normalized("AI 摘要"), 99L);
+
+        verify(minutesMapper).insert(any(MeetingMinutes.class));
+        verify(minutesMapper, never()).updateById(any(MeetingMinutes.class));
+    }
+
+    private MeetingMinutes aiMinutes(String confirmStatus, int version) {
+        MeetingMinutes minutes = minutes(confirmStatus, "旧摘要");
+        minutes.setSource("AI");
+        minutes.setVersion(version);
+        return minutes;
+    }
+
+    private NormalizedMinutes normalized(String summary) {
+        NormalizedMinutes normalized = new NormalizedMinutes();
+        normalized.setSummary(summary);
+        normalized.setTopics(List.of());
+        normalized.setDecisions(List.of());
+        normalized.setTodos(List.of());
+        return normalized;
     }
 
     private MeetingMinutes minutes(String status, String summary) {

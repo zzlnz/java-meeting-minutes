@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.zhanshuihua.meeting.common.AuditService;
 import com.zhanshuihua.meeting.common.BizException;
 import com.zhanshuihua.meeting.common.PageResult;
+import com.zhanshuihua.meeting.common.TextSimilarity;
 import com.zhanshuihua.meeting.meeting.entity.Meeting;
 import com.zhanshuihua.meeting.meeting.mapper.MeetingMapper;
 import com.zhanshuihua.meeting.notify.service.NotifyService;
@@ -458,8 +459,28 @@ public class TodoService {
     @Transactional(rollbackFor = Exception.class)
     public int createAiTodos(Long meetingId, Long minutesId,
                              List<com.zhanshuihua.meeting.ai.pipeline.TodoDraft> drafts, Long creatorId) {
+        List<TodoItem> existing = todoMapper.selectList(Wrappers.<TodoItem>lambdaQuery()
+                .eq(TodoItem::getMeetingId, meetingId));
+
+        List<Long> staleDraftIds = new ArrayList<>();
+        List<String> dispatchedContents = new ArrayList<>();
+        for (TodoItem item : existing) {
+            if ("DISPATCHED".equals(item.getDispatchStatus())) {
+                dispatchedContents.add(item.getContent());
+            } else if ("AI".equals(item.getSource()) && minutesId.equals(item.getMinutesId())) {
+                staleDraftIds.add(item.getId());
+            }
+        }
+        if (!staleDraftIds.isEmpty()) {
+            todoMapper.deleteBatchIds(staleDraftIds);
+        }
+
         int count = 0;
         for (com.zhanshuihua.meeting.ai.pipeline.TodoDraft d : drafts) {
+            if (dispatchedContents.stream()
+                    .anyMatch(content -> TextSimilarity.isNearDuplicate(content, d.getContent()))) {
+                continue;
+            }
             TodoItem todo = new TodoItem();
             todo.setMeetingId(meetingId);
             todo.setMinutesId(minutesId);

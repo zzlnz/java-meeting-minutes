@@ -8,13 +8,13 @@
 ## 1. 机器可核对项
 
 <!-- FACTS:CHECK:BEGIN -->
-main_java_files=125
-test_classes=15
-test_cases=120
+main_java_files=134
+test_classes=23
+test_cases=178
 db_tables=13
-controllers=18
-method_mappings=68
-static_version=20261208p1
+controllers=19
+method_mappings=69
+static_version=20261208p3
 demo_upload_files=5
 <!-- FACTS:CHECK:END -->
 
@@ -37,8 +37,8 @@ demo_upload_files=5
 
 ## 3. 测试口径
 
-- **120 = 107 单元 + 13 集成**。
-  - 单元：13 个类、107 个用例；`../JAVA会议纪要-归档/docs/testing/evidence/unit-test-summary.txt` 是 2026-11-30 的 12 类/105 用例快照，云端 LLM 新增的 `OpenAiCompatLlmClientTest`（2 用例）未包含在该快照里。
+- **141 = 128 单元 + 13 集成**。
+  - 单元：16 个类、128 个用例；`../JAVA会议纪要-归档/docs/testing/evidence/unit-test-summary.txt` 是 2026-11-30 的 12 类/105 用例快照，云端 LLM 新增的 `OpenAiCompatLlmClientTest`（2 用例）未包含在该快照里。
   - 集成：2 个类、13 个用例（`FullChainIntegrationTest` 9 + `WebComponentsServerTest` 4），真实 Spring 容器 + 真实 MySQL，类级事务回滚。
 - 最近一次全量：**2026-12-05，`mvn test` 120/120 通过**（记录见 `README.md` §10、`docs/工作流优化计划.md`）。
 - 集成测试依赖本地 `meeting_ai` 库与可用的 `backend/application-local.yml`；CI/换机不能只靠内存库。

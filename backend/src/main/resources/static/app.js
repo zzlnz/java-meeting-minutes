@@ -260,6 +260,32 @@
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
   }
 
+  /* 导出返回二进制，api() 写死 res.json() 会直接抛「服务返回异常」，所以单独处理。
+     出错时仍然按 JSON 读 message，保证错误提示和其他接口一致。 */
+  async function downloadFile(path, fallbackName) {
+    const res = await fetch(path);
+    if (!res.ok) {
+      let message = '导出失败（HTTP ' + res.status + '）';
+      try {
+        const json = await res.json();
+        if (json && json.message) message = json.message;
+      } catch (e) { /* 二进制或空响应，保留默认提示 */ }
+      throw new Error(message);
+    }
+    const blob = await res.blob();
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+    const name = match ? decodeURIComponent(match[1]) : fallbackName;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
   async function api(path, opts = {}) {
     const config = Object.assign({}, opts);
     if (!(config.body instanceof FormData)) {
@@ -1645,7 +1671,13 @@
     const decisions = parseList(minutes.decisions);
     const sourceFiles = parseList(minutes.sourceFiles);
     const conflicts = parseList(minutes.conflicts);
+    const gaps = parseList(minutes.gaps);
     const missing = sourceFiles.filter((f) => f.status === 'FAILED');
+    const gapBlock = gaps.length ? `
+      <div class="minutes-block gap-block">
+        <div class="block-label">未处理到的片段 <span class="pill amber">${gaps.length}</span></div>
+        <div class="missing-hint">以下片段抽取失败，未纳入本次纪要：${gaps.map((g) => `第 ${esc(String(g.chunkIndex || '?'))}/${esc(String(g.total || '?'))} 段`).join('、')}</div>
+      </div>` : '';
     const sourceBlock = sourceFiles.length ? `
       <div class="minutes-block source-block">
         <div class="block-label">来源文件 <span class="muted">${sourceFiles.length} 个</span></div>
@@ -1668,6 +1700,7 @@
       </div>` : '';
     return `
       ${sourceBlock}
+      ${gapBlock}
       <div class="summary-text">${esc(minutes.summary || '（无摘要）')}</div>
       ${topics.length ? `<div class="minutes-block">
         <div class="block-label">议题与结论</div>
@@ -1715,6 +1748,10 @@
         ${editable && canEdit ? `<div class="actionbar">
           <button class="btn sm" data-act="edit-minutes" data-id="${minutes.id}">编辑</button>
         </div>` : ''}
+        <div class="actionbar">
+          <button class="btn sm ghost" data-act="export-minutes" data-id="${minutes.id}" data-format="docx">导出 Word</button>
+          <button class="btn sm ghost" data-act="export-minutes" data-id="${minutes.id}" data-format="pdf">导出 PDF</button>
+        </div>
         ${!editable ? `<div class="minutes-readonly">该版本已发布，内容只读；如需调整请新建纪要版本。</div>` : ''}
         ${versionHtml}
       </div>`;
@@ -4163,6 +4200,15 @@
         case 'edit-minutes':
           openMinutesModal('edit');
           break;
+        case 'export-minutes': {
+          const format = el.dataset.format || 'docx';
+          try {
+            await downloadFile('/api/minutes/' + id + '/export?format=' + format, '会议纪要.' + format);
+          } catch (e) {
+            toast(e.message, 'error');
+          }
+          break;
+        }
         case 'manual-minutes':
         case 'new-minutes-version':
           openMinutesModal('new');

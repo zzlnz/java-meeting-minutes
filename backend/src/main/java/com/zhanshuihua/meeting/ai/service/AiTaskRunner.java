@@ -4,13 +4,16 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zhanshuihua.meeting.ai.asr.TranscribeService;
 import com.zhanshuihua.meeting.ai.dto.BatchSourceFile;
+import com.zhanshuihua.meeting.ai.dto.ChunkGap;
 import com.zhanshuihua.meeting.ai.entity.AiBatchItem;
 import com.zhanshuihua.meeting.ai.entity.AiTask;
 import com.zhanshuihua.meeting.ai.mapper.AiBatchItemMapper;
 import com.zhanshuihua.meeting.ai.mapper.AiTaskMapper;
 import com.zhanshuihua.meeting.ai.pipeline.AiMinutesJson;
 import com.zhanshuihua.meeting.ai.pipeline.FileExtract;
+import com.zhanshuihua.meeting.ai.pipeline.MeetingTypeDetector;
 import com.zhanshuihua.meeting.ai.pipeline.MinutesPipeline;
+import com.zhanshuihua.meeting.ai.pipeline.MinutesReviewer;
 import com.zhanshuihua.meeting.ai.pipeline.NormalizedMinutes;
 import com.zhanshuihua.meeting.ai.pipeline.TranscriptCorrector;
 import com.zhanshuihua.meeting.ai.pipeline.UserRef;
@@ -53,6 +56,8 @@ public class AiTaskRunner {
     private final TodoService todoService;
     private final TranscribeService transcribeService;
     private final MinutesPipeline pipeline;
+    private final MinutesReviewer reviewer;
+    private final MeetingTypeDetector typeDetector;
     private final TranscriptCorrector corrector;
     private final AiTraceService traceService;
     private final SysUserMapper userMapper;
@@ -131,6 +136,16 @@ public class AiTaskRunner {
             saveFileContent(file, transcript, source, segmentsJson);
         }
 
+        // ①-2 证据门控：规则先判，模型只能确认或降级；改的是内存里的 Meeting，不落库
+        MeetingTypeDetector.Detection detection =
+                typeDetector.detect(meeting.getTemplateType(), meeting.getTitle(), transcript);
+        if (!detection.finalType().equals(meeting.getTemplateType())) {
+            log.info("会议类型门控 taskNo={} {} -> {}：{}",
+                    task.getTaskNo(), detection.chosenType(), detection.finalType(), detection.reason());
+            meeting.setTemplateType(detection.finalType());
+        }
+        traceService.artifact(task.getId(), "TYPE_GATE", detection);
+
         // ② 切块
         step(task, "SEGMENTING", "SEGMENT", 20);
         List<String> chunks = pipeline.segment(transcript);
@@ -144,14 +159,27 @@ public class AiTaskRunner {
         log.info("任务 {} 转写 {} 字，切成 {} 块，白名单 {}", task.getTaskNo(), transcript.length(),
                 chunks.size(), names);
 
-        // ③ 逐块抽取
+        // ③ 逐块抽取：单块失败记缺口继续，全部失败才让任务失败
         step(task, "EXTRACTING", "EXTRACT", 30);
         updateFileStatusByTaskNo(task.getTaskNo(), "EXTRACTING", null);
         List<AiMinutesJson> parts = new ArrayList<>();
+        List<ChunkGap> gaps = new ArrayList<>();
         for (int i = 0; i < chunks.size(); i++) {
-            parts.add(pipeline.extract(task.getId(), meeting, chunks.get(i), i + 1, chunks.size(), names));
+            try {
+                parts.add(pipeline.extract(task.getId(), meeting, chunks.get(i), i + 1, chunks.size(), names));
+            } catch (Exception e) {
+                gaps.add(new ChunkGap(i + 1, chunks.size(), errorMessage(e)));
+                log.warn("分块抽取失败 taskNo={} 第 {}/{} 块：{}",
+                        task.getTaskNo(), i + 1, chunks.size(), e.getMessage());
+            }
             int progress = 30 + (int) Math.round((i + 1) * 30.0 / chunks.size());
             step(task, "EXTRACTING", "EXTRACT", Math.min(progress, 62));
+        }
+        if (parts.isEmpty()) {
+            throw new BizException("所有分块抽取失败，共 " + chunks.size() + " 块");
+        }
+        if (!gaps.isEmpty()) {
+            traceService.artifact(task.getId(), "CHUNK_GAPS", gaps);
         }
 
         // ④ 归并（失败自动退化为本地合并）
@@ -167,9 +195,15 @@ public class AiTaskRunner {
         normalized.setConflicts(merged.getConflicts());
         traceService.artifact(task.getId(), "NORMALIZE", normalized);
 
+        // ⑥ 质量复核：只标记不阻断；查不到原文依据的待办降置信度并标人工复核
+        MinutesReviewer.ReviewResult review = reviewer.review(normalized, transcript, meeting.getTitle());
+        traceService.artifact(task.getId(), "REVIEW", review);
+        // 复核不调模型，但这次 step() 仍然必要：它刷新 updated_at，避免被 30 分钟超时回收
+        step(task, "NORMALIZING", "REVIEW", 88);
+
         List<BatchSourceFile> sources = file == null ? null : List.of(sourceFile(file, "SUCCESS"));
         Long minutesId = minutesService.saveAiDraft(meeting.getId(), normalized, task.getId(),
-                sources, merged.getConflicts(), null);
+                sources, merged.getConflicts(), null, gaps);
         Long creatorId = meeting.getOrganizerId() == null ? 1L : meeting.getOrganizerId();
         int todoCount = todoService.createAiTodos(meeting.getId(), minutesId, normalized.getTodos(), creatorId);
         meetingService.markMinutesPending(meeting.getId());
@@ -209,10 +243,11 @@ public class AiTaskRunner {
         taskMapper.updateById(task);
 
         int total = items.size();
+        List<ChunkGap> gaps = new ArrayList<>();
         for (int index = 0; index < total; index++) {
             AiBatchItem item = items.get(index);
             try {
-                processBatchItem(task, meeting, item, names, index, total);
+                gaps.addAll(processBatchItem(task, meeting, item, names, index, total));
                 task.setBatchSucceeded(safe(task.getBatchSucceeded()) + 1);
             } catch (Exception e) {
                 markItemFailed(item, e);
@@ -268,9 +303,12 @@ public class AiTaskRunner {
         NormalizedMinutes normalized = pipeline.normalize(merged, meeting, whitelist, combined.toString());
         normalized.setConflicts(merged.getConflicts());
 
+        MinutesReviewer.ReviewResult review = reviewer.review(normalized, combined.toString(), meeting.getTitle());
+        traceService.artifact(task.getId(), "REVIEW", review);
+
         List<BatchSourceFile> sources = latest.stream().map(this::sourceFile).toList();
         Long minutesId = minutesService.saveAiDraft(task.getBizId(), normalized, task.getId(),
-                sources, merged.getConflicts(), task.getTaskNo());
+                sources, merged.getConflicts(), task.getTaskNo(), gaps);
         Long creatorId = meeting.getOrganizerId() == null ? 1L : meeting.getOrganizerId();
         int todoCount = todoService.createAiTodos(meeting.getId(), minutesId, normalized.getTodos(), creatorId);
         meetingService.markMinutesPending(meeting.getId());
@@ -294,7 +332,7 @@ public class AiTaskRunner {
                 task.getTaskNo(), succeeded, failed, task.getCostMs(), minutesId);
     }
 
-    private void processBatchItem(AiTask task, Meeting meeting, AiBatchItem item,
+    private List<ChunkGap> processBatchItem(AiTask task, Meeting meeting, AiBatchItem item,
                                   List<String> names, int index, int total) throws Exception {
         boolean audio = "AUDIO".equals(item.getCategory());
         item.setStatus(audio ? "TRANSCRIBING" : "EXTRACTING");
@@ -334,6 +372,7 @@ public class AiTaskRunner {
 
         String corrected = corrector.correct(transcript);
         saveFileContent(file, corrected, audio ? "ASR" : "MANUAL", correctSegments(segmentsJson));
+        meetingService.applyTranscript(meeting.getId(), corrected, audio ? "ASR" : "MANUAL");
 
         item.setProgress(15);
         batchItemMapper.updateById(item);
@@ -351,8 +390,15 @@ public class AiTaskRunner {
         taskMapper.updateById(task);
 
         List<AiMinutesJson> parts = new ArrayList<>();
+        List<ChunkGap> gaps = new ArrayList<>();
         for (int i = 0; i < chunks.size(); i++) {
-            parts.add(pipeline.extract(task.getId(), meeting, chunks.get(i), i + 1, chunks.size(), names));
+            try {
+                parts.add(pipeline.extract(task.getId(), meeting, chunks.get(i), i + 1, chunks.size(), names));
+            } catch (Exception e) {
+                gaps.add(new ChunkGap(i + 1, chunks.size(), errorMessage(e)));
+                log.warn("批量文件分块抽取失败 taskNo={} file={} 第 {}/{} 块：{}",
+                        task.getTaskNo(), item.getFileName(), i + 1, chunks.size(), e.getMessage());
+            }
             item.setProgress(15 + (int) Math.round((i + 1) * 70.0 / chunks.size()));
             batchItemMapper.updateById(item);
             // 逐块续期，避免长文件被超时回收
@@ -360,6 +406,10 @@ public class AiTaskRunner {
             int span = (int) Math.round(70.0 / total);
             task.setProgress(Math.min(75, base + (int) Math.round(item.getProgress() * span / 100.0)));
             taskMapper.updateById(task);
+        }
+
+        if (parts.isEmpty()) {
+            throw new BizException("文件所有分块抽取失败，共 " + chunks.size() + " 块");
         }
 
         AiMinutesJson part = pipeline.merge(task.getId(), meeting, parts);
@@ -371,8 +421,9 @@ public class AiTaskRunner {
         item.setErrorMsg(null);
         batchItemMapper.updateById(item);
         updateFileStatus(item.getFileId(), "SUCCESS", null);
-        log.info("批量文件完成 taskNo={} file={} chunks={}",
-                task.getTaskNo(), item.getFileName(), chunks.size());
+        log.info("批量文件完成 taskNo={} file={} chunks={} gaps={}",
+                task.getTaskNo(), item.getFileName(), chunks.size(), gaps.size());
+        return gaps;
     }
 
     private void failTask(AiTask task, Exception e, long start) {

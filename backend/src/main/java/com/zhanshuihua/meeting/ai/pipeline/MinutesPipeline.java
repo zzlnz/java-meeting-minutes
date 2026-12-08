@@ -37,6 +37,7 @@ public class MinutesPipeline {
     private final TextChunker chunker;
     private final AssigneeResolver assigneeResolver;
     private final DateResolver dateResolver;
+    private final TodoDeduper todoDeduper;
     private final AiTraceService traceService;
     private final ObjectMapper mapper = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
@@ -153,16 +154,11 @@ public class MinutesPipeline {
         out.setConflicts(merged.getConflicts() == null ? new ArrayList<>() : merged.getConflicts());
 
         List<TodoDraft> todos = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
         for (AiMinutesJson.TodoCandidate candidate : merged.getTodos()) {
             if (candidate == null || candidate.getContent() == null || candidate.getContent().isBlank()) {
                 continue;
             }
             String content = candidate.getContent().trim();
-            String key = content.replaceAll("[\\p{Punct}，。；：、\\s]", "");
-            if (key.isEmpty() || !seen.add(key)) {
-                continue;
-            }
 
             TodoDraft draft = new TodoDraft();
             draft.setContent(content);
@@ -194,7 +190,7 @@ public class MinutesPipeline {
                     content, assignee.name(), draft.getDueTime(), assignee.needReview());
             todos.add(draft);
         }
-        out.setTodos(todos);
+        out.setTodos(todoDeduper.dedupe(todos));
         return out;
     }
 

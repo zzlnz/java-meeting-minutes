@@ -23,7 +23,7 @@ class MinutesPipelineTest {
     void setUp() {
         pipeline = new MinutesPipeline(mock(LlmClient.class), new AiProperties(),
                 new TextChunker(), mock(AssigneeResolver.class), mock(DateResolver.class),
-                mock(AiTraceService.class));
+                new TodoDeduper(), mock(AiTraceService.class));
     }
 
     @Test

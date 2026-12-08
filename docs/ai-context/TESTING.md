@@ -19,7 +19,7 @@
 | ASR | `mlx-community/whisper-large-v3-turbo`（`ai.asr.provider=whisper`） |
 | LLM | 默认 Ollama `qwen3.5:9b`（`http://127.0.0.1:11434`）；可切任意 OpenAI 兼容云端端点（`ai.llm.provider=cloud`，前端保存后即时生效） |
 | 测试数据 | 5 场演示会议（3 音频 AI + 2 笔记手工）；`backend/uploads/demo_*` 5 个文件 |
-| 自动化测试 | **15 个测试类、120 个用例**（107 单元 + 13 集成）；2026-12-05 `mvn test` 120/120（macOS） |
+| 自动化测试 | **23 个测试类、178 个用例**（165 单元 + 13 集成）；2026-12-08 `mvn test` 178/178（Windows） |
 | 集成测试依赖 | 真实 Spring 容器 + 真实 MySQL；需要 `backend/application-local.yml` |
 
 ## 2. 测试工具与命令
@@ -113,7 +113,15 @@ SELECT COUNT(*) FROM ai_task;         -- 3
 | `AuthControllerTest` | 5 |
 | `MeetingControllerTest` | 8 |
 | `TodoControllerTest` | 8 |
-| **合计** | **107** |
+| `CloudTranscribeServiceTest` | 7 |
+| `TranscriptCorrectorTest` | 9 |
+| `MinutesGapsTest` | 5 |
+| `MinutesReviewerTest` | 11 |
+| `MeetingTypeDetectorTest` | 10 |
+| `DocxMinutesWriterTest` | 5 |
+| `PdfMinutesWriterTest` | 5（本机无中文字体时 1 项跳过） |
+| `MinutesExportControllerTest` | 6 |
+| **合计** | **165** |
 
 集成测试：
 
@@ -128,7 +136,8 @@ SELECT COUNT(*) FROM ai_task;         -- 3
 |---|---|---|
 | 单元测试 | 107/107（13 类） | 2026-12-05 全量；2026-12-07 Windows 复核机 `mvn -B test` 单元部分同样 107/107 |
 | 集成测试 | 13/13（2026-12-05，macOS） | `backend/target/integration-evidence/`、`项目进度说明.md` §2.2 |
-| 全量 `mvn test` | **120/120**（2026-12-05） | `README.md` §10、`docs/工作流优化计划.md` |
+| 全量 `mvn test` | **178/178**（2026-12-08，Windows） | 含新增的纠错词表、缺口记录、质量复核、证据门控、导出五组测试；此前 2026-12-05 为 120/120 |
+| 单元测试 | 165/165（21 类） | 2026-12-08 全量 |
 | 接口黑盒 | 114/114 | `../JAVA会议纪要-归档/docs/testing/evidence/api-test-summary.json` |
 | Web 组件 | 14/14 | `../JAVA会议纪要-归档/docs/testing/evidence/verify-fixes.log` |
 | UI/兼容 | 21/22（Firefox 1 项环境阻塞） | `../JAVA会议纪要-归档/docs/testing/evidence/ui-test-summary.json` |

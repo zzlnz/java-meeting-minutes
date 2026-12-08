@@ -258,9 +258,27 @@ function Invoke-EnsurePortFree {
   Write-Ok "端口 $Port 可用"
 }
 
+function Test-BootJar {
+  if (-not (Test-Path $Jar)) { return $false }
+  try {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($Jar)
+    try {
+      $entry = $zip.GetEntry('META-INF/MANIFEST.MF')
+      if (-not $entry) { return $false }
+      $reader = New-Object System.IO.StreamReader($entry.Open())
+      try { $manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
+      return $manifest -match 'Main-Class:\s*org\.springframework\.boot\.loader'
+    } finally { $zip.Dispose() }
+  } catch { return $false }
+}
+
 function Invoke-BuildIfNeeded {
   $needBuild = $false
   if (-not (Test-Path $Jar)) {
+    $needBuild = $true
+  } elseif (-not (Test-BootJar)) {
+    Write-Warn "jar 缺少 Spring Boot 启动清单（IDE 打包或 repackage 被文件锁中断会留下瘦 jar），强制重新打包"
     $needBuild = $true
   } else {
     $jarTime = (Get-Item $Jar).LastWriteTime

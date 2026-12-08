@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS meeting_minutes (
   batch_task_no  VARCHAR(64)  NULL                  COMMENT '批量生成任务号',
   source_files   LONGTEXT     NULL                  COMMENT '来源文件 JSON 数组（含成功/失败）',
   conflicts      LONGTEXT     NULL                  COMMENT '跨文件冲突 JSON 数组',
+  gaps           LONGTEXT     NULL                  COMMENT '分块抽取缺口 JSON 数组（chunkIndex/total/errorMsg）',
   created_by     BIGINT       NULL,
   published_by   BIGINT       NULL,
   published_at   DATETIME     NULL,

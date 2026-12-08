@@ -307,6 +307,7 @@ erDiagram
 | `POST` | `/api/minutes?userId=` | `MinutesForm` | 手动创建；可 `publishNow=true` |
 | `PUT` | `/api/minutes/{id}?userId=` | `MinutesForm` | 编辑草稿；发布版拒绝 |
 | `POST` | `/api/minutes/{id}/publish?userId=` | — | 发布；要求摘要非空；通知组织者+参会人 |
+| `GET` | `/api/minutes/{id}/export?format=docx\|pdf` | — | 导出 Word/PDF；无身份校验（GET 不经拦截器）；`format` 非法返回 400 |
 
 ### 6.6 待办
 
