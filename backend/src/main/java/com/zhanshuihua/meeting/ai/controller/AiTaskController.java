@@ -47,4 +47,10 @@ public class AiTaskController {
                                   @RequestParam Long operatorId) {
         return Result.ok(aiTaskService.retry(taskNo, operatorId));
     }
+
+    @PostMapping("/{taskNo}/cancel")
+    public Result<AiTaskVO> cancel(@PathVariable String taskNo,
+                                   @RequestParam Long operatorId) {
+        return Result.ok(aiTaskService.cancel(taskNo, operatorId));
+    }
 }

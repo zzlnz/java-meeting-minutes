@@ -163,6 +163,7 @@ public class MinutesPipeline {
             TodoDraft draft = new TodoDraft();
             draft.setContent(content);
             draft.setQuote(candidate.getQuote());
+            draft.setSourceFile(candidate.getSourceFile());
             draft.setPriority(normalizePriority(candidate.getPriority()));
             draft.setNeedReview(true);   // AI 产出的一律先待人工确认
 

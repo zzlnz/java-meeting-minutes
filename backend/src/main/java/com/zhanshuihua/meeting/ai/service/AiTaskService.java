@@ -19,6 +19,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -223,6 +224,52 @@ public class AiTaskService {
                     .set(MeetingFile::getErrorMsg, null));
         }
         trigger(task.getId());
+        return toVO(task);
+    }
+
+    public AiTaskVO cancel(String taskNo, Long operatorId) {
+        AiTask task = load(taskNo);
+        meetingService.assertCanManage(task.getBizId(), operatorId);
+        if (!RUNNING.contains(task.getStatus())) {
+            throw new BizException("当前任务未在运行中，无需终止");
+        }
+        String msg = "任务已手动终止，可点击重试或重新整理";
+        LocalDateTime now = LocalDateTime.now();
+        task.setStatus("FAILED");
+        task.setErrorMsg(msg);
+        task.setFinishedAt(now);
+        task.setCurrentFile(null);
+        taskMapper.update(null, Wrappers.<AiTask>lambdaUpdate()
+                .eq(AiTask::getId, task.getId())
+                .set(AiTask::getStatus, "FAILED")
+                .set(AiTask::getErrorMsg, msg)
+                .set(AiTask::getFinishedAt, now)
+                .set(AiTask::getCurrentFile, null));
+
+        if (task.getBatchTotal() != null && task.getBatchTotal() > 0) {
+            List<AiBatchItem> items = batchItemMapper.selectList(Wrappers.<AiBatchItem>lambdaQuery()
+                    .eq(AiBatchItem::getBatchTaskNo, task.getTaskNo()));
+            for (AiBatchItem item : items) {
+                if ("SUCCESS".equals(item.getStatus())) {
+                    continue;
+                }
+                item.setStatus("FAILED");
+                item.setStage("FAILED");
+                item.setErrorMsg(msg);
+                batchItemMapper.updateById(item);
+                fileMapper.update(null, Wrappers.<MeetingFile>lambdaUpdate()
+                        .eq(MeetingFile::getId, item.getFileId())
+                        .set(MeetingFile::getParseStatus, "FAILED")
+                        .set(MeetingFile::getErrorMsg, msg));
+            }
+        } else {
+            fileMapper.update(null, Wrappers.<MeetingFile>lambdaUpdate()
+                    .eq(MeetingFile::getTaskNo, task.getTaskNo())
+                    .set(MeetingFile::getParseStatus, "FAILED")
+                    .set(MeetingFile::getErrorMsg, msg));
+        }
+
+        runner.cancel(task.getTaskNo());
         return toVO(task);
     }
 

@@ -84,6 +84,10 @@ public class TodoDeduper {
                 && secondary.getQuote() != null && !secondary.getQuote().isBlank()) {
             primary.setQuote(secondary.getQuote());
         }
+        if ((primary.getSourceFile() == null || primary.getSourceFile().isBlank())
+                && secondary.getSourceFile() != null && !secondary.getSourceFile().isBlank()) {
+            primary.setSourceFile(secondary.getSourceFile());
+        }
         if (priorityRank(secondary.getPriority()) > priorityRank(primary.getPriority())) {
             primary.setPriority(secondary.getPriority());
         }

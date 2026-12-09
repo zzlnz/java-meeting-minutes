@@ -90,4 +90,28 @@ class DateResolverTest {
     void resolveChineseTwentyDays() {
         assertEquals(LocalDateTime.of(2026, 12, 4, 18, 0), resolver.resolve("二十天后", BASE));
     }
+
+    @Test
+    @DisplayName("粤语口语时间表达能正确换算")
+    void resolveCantoneseDates() {
+        // BASE = 2026-11-14 (Saturday)
+        assertEquals(LocalDateTime.of(2026, 11, 15, 18, 0), resolver.resolve("听日", BASE));
+        assertEquals(LocalDateTime.of(2026, 11, 16, 18, 0), resolver.resolve("后日", BASE));
+        assertEquals(LocalDateTime.of(2026, 11, 17, 18, 0), resolver.resolve("下礼拜二之前", BASE));
+        assertEquals(LocalDateTime.of(2026, 11, 20, 18, 0), resolver.resolve("今个礼拜五下班之前", BASE));
+        assertEquals(LocalDateTime.of(2026, 11, 17, 18, 0), resolver.resolve("下個禮拜二", BASE));
+    }
+
+    @Test
+    @DisplayName("英文相对日期与绝对日期能正确换算")
+    void resolveEnglishDates() {
+        assertEquals(LocalDateTime.of(2026, 11, 14, 18, 0), resolver.resolve("by EOD today", BASE));
+        assertEquals(LocalDateTime.of(2026, 11, 15, 18, 0), resolver.resolve("tomorrow", BASE));
+        assertEquals(LocalDateTime.of(2026, 11, 17, 18, 0), resolver.resolve("in 3 days", BASE));
+        assertEquals(LocalDateTime.of(2026, 11, 16, 18, 0), resolver.resolve("next Monday", BASE));
+        assertEquals(LocalDateTime.of(2026, 11, 20, 18, 0), resolver.resolve("by Friday", BASE));
+        assertEquals(LocalDateTime.of(2026, 11, 30, 18, 0), resolver.resolve("end of the month", BASE));
+        assertEquals(LocalDateTime.of(2026, 12, 18, 18, 0), resolver.resolve("Dec 18th", BASE));
+        assertEquals(LocalDateTime.of(2026, 12, 18, 18, 0), resolver.resolve("2026-12-18", BASE));
+    }
 }

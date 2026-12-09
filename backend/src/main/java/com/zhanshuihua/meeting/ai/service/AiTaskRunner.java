@@ -40,6 +40,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 异步执行器：状态机每一步都落库，前端轮询 ai_task 就能看到进度。
@@ -66,6 +67,23 @@ public class AiTaskRunner {
     private final MeetingFileMapper fileMapper;
     private final FileContentReader contentReader;
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ConcurrentHashMap<String, Thread> runningThreads = new ConcurrentHashMap<>();
+    private final Set<String> cancelledTaskNos = ConcurrentHashMap.newKeySet();
+
+    public void cancel(String taskNo) {
+        if (!StringUtils.hasText(taskNo)) {
+            return;
+        }
+        cancelledTaskNos.add(taskNo);
+        Thread worker = runningThreads.get(taskNo);
+        if (worker != null) {
+            worker.interrupt();
+        }
+    }
+
+    public boolean isCancelled(String taskNo) {
+        return StringUtils.hasText(taskNo) && cancelledTaskNos.contains(taskNo);
+    }
 
     @Async("aiExecutor")
     public void run(Long taskId) {
@@ -74,6 +92,8 @@ public class AiTaskRunner {
             return;
         }
         long start = System.currentTimeMillis();
+        cancelledTaskNos.remove(task.getTaskNo());
+        runningThreads.put(task.getTaskNo(), Thread.currentThread());
         task.setStartedAt(LocalDateTime.now());
         task.setStatus("QUEUED");
         task.setStage("QUEUED");
@@ -85,8 +105,16 @@ public class AiTaskRunner {
                 runSingle(task, start);
             }
         } catch (Exception e) {
-            log.error("AI 任务失败 taskNo={}", task.getTaskNo(), e);
-            failTask(task, e, start);
+            if (isCancelled(task.getTaskNo()) || Thread.currentThread().isInterrupted()) {
+                log.info("AI 任务已手动终止 taskNo={}", task.getTaskNo());
+            } else {
+                log.error("AI 任务失败 taskNo={}", task.getTaskNo(), e);
+                failTask(task, e, start);
+            }
+        } finally {
+            runningThreads.remove(task.getTaskNo());
+            cancelledTaskNos.remove(task.getTaskNo());
+            Thread.interrupted();
         }
     }
 
@@ -755,21 +783,23 @@ public class AiTaskRunner {
     }
 
     private List<UserRef> buildWhitelist(Meeting meeting) {
-        Map<Long, String> names = new LinkedHashMap<>();
+        Map<Long, UserRef> refs = new LinkedHashMap<>();
         if (meeting.getOrganizerId() != null) {
             SysUser organizer = userMapper.selectById(meeting.getOrganizerId());
             if (organizer != null) {
-                names.put(organizer.getId(), organizer.getName());
+                refs.put(organizer.getId(), new UserRef(organizer.getId(), organizer.getName(), organizer.getAccount()));
             }
         }
         meetingService.participantUsers(meeting.getId())
-                .forEach(user -> names.putIfAbsent(user.getId(), user.getName()));
-        return names.entrySet().stream()
-                .map(e -> new UserRef(e.getKey(), e.getValue()))
-                .toList();
+                .forEach(user -> refs.putIfAbsent(user.getId(),
+                        new UserRef(user.getId(), user.getName(), user.getAccount())));
+        return new ArrayList<>(refs.values());
     }
 
     private void step(AiTask task, String status, String stage, int progress) {
+        if (isCancelled(task.getTaskNo()) || Thread.currentThread().isInterrupted()) {
+            throw new BizException("任务已手动终止");
+        }
         task.setStatus(status);
         task.setStage(stage);
         task.setProgress(progress);

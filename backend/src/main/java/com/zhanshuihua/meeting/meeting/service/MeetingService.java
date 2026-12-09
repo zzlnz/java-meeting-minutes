@@ -3,8 +3,19 @@ package com.zhanshuihua.meeting.meeting.service;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.zhanshuihua.meeting.ai.entity.AiArtifact;
+import com.zhanshuihua.meeting.ai.entity.AiBatchItem;
+import com.zhanshuihua.meeting.ai.entity.AiCallLog;
+import com.zhanshuihua.meeting.ai.entity.AiTask;
+import com.zhanshuihua.meeting.ai.mapper.AiArtifactMapper;
+import com.zhanshuihua.meeting.ai.mapper.AiBatchItemMapper;
+import com.zhanshuihua.meeting.ai.mapper.AiCallLogMapper;
+import com.zhanshuihua.meeting.ai.mapper.AiTaskMapper;
+import com.zhanshuihua.meeting.common.AuditService;
 import com.zhanshuihua.meeting.common.BizException;
 import com.zhanshuihua.meeting.common.PageResult;
+import com.zhanshuihua.meeting.file.entity.MeetingFile;
+import com.zhanshuihua.meeting.file.mapper.MeetingFileMapper;
 import com.zhanshuihua.meeting.meeting.dto.MeetingForm;
 import com.zhanshuihua.meeting.meeting.dto.MeetingVO;
 import com.zhanshuihua.meeting.meeting.entity.Meeting;
@@ -13,12 +24,17 @@ import com.zhanshuihua.meeting.meeting.mapper.MeetingMapper;
 import com.zhanshuihua.meeting.meeting.mapper.MeetingParticipantMapper;
 import com.zhanshuihua.meeting.minutes.entity.MeetingMinutes;
 import com.zhanshuihua.meeting.minutes.mapper.MeetingMinutesMapper;
+import com.zhanshuihua.meeting.notify.entity.NotifyMessage;
+import com.zhanshuihua.meeting.notify.mapper.NotifyMessageMapper;
 import com.zhanshuihua.meeting.notify.service.NotifyService;
 import com.zhanshuihua.meeting.org.entity.SysDept;
 import com.zhanshuihua.meeting.org.entity.SysUser;
 import com.zhanshuihua.meeting.org.mapper.SysDeptMapper;
 import com.zhanshuihua.meeting.org.mapper.SysUserMapper;
+import com.zhanshuihua.meeting.todo.entity.TodoItem;
+import com.zhanshuihua.meeting.todo.mapper.TodoItemMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,6 +58,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class MeetingService {
@@ -56,6 +73,8 @@ public class MeetingService {
     );
 
     private static final Set<String> EXT_WHITE_LIST = Set.of("mp3", "m4a", "wav", "aac", "amr", "txt");
+    private static final Set<String> RUNNING_AI_STATUSES = Set.of(
+            "QUEUED", "TRANSCRIBING", "SEGMENTING", "EXTRACTING", "MERGING", "NORMALIZING");
 
     private final MeetingMapper meetingMapper;
     private final MeetingParticipantMapper participantMapper;
@@ -63,6 +82,14 @@ public class MeetingService {
     private final SysUserMapper userMapper;
     private final SysDeptMapper deptMapper;
     private final NotifyService notifyService;
+    private final MeetingFileMapper meetingFileMapper;
+    private final TodoItemMapper todoItemMapper;
+    private final AiTaskMapper aiTaskMapper;
+    private final AiBatchItemMapper aiBatchItemMapper;
+    private final AiArtifactMapper aiArtifactMapper;
+    private final AiCallLogMapper aiCallLogMapper;
+    private final NotifyMessageMapper notifyMessageMapper;
+    private final AuditService auditService;
 
     @Value("${meeting.upload-dir:./uploads}")
     private String uploadDir;
@@ -153,12 +180,112 @@ public class MeetingService {
     public void delete(Long id, Long operatorId) {
         Meeting meeting = getMeeting(id);
         checkManagePermission(meeting, operatorId);
-        if (!"DRAFT".equals(meeting.getStatus()) && !"CANCELLED".equals(meeting.getStatus())) {
-            throw new BizException("只有草稿或已取消的会议可以删除");
+        long runningAi = aiTaskMapper.selectCount(Wrappers.<AiTask>lambdaQuery()
+                .eq(AiTask::getBizId, id)
+                .in(AiTask::getStatus, RUNNING_AI_STATUSES));
+        if (runningAi > 0) {
+            throw new BizException(409, "当前有正在进行的 AI 整理任务，请等待完成后再删除会议");
         }
+
+        List<MeetingFile> files = meetingFileMapper.selectList(Wrappers.<MeetingFile>lambdaQuery()
+                .eq(MeetingFile::getMeetingId, id));
+        List<Long> fileIds = files.stream().map(MeetingFile::getId).filter(Objects::nonNull).toList();
+        Set<String> storedNames = files.stream()
+                .map(MeetingFile::getStoredName)
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .collect(Collectors.toCollection(HashSet::new));
+        String legacyAudioName = extractStoredName(meeting.getAudioPath());
+        if (StringUtils.hasText(legacyAudioName)) {
+            storedNames.add(legacyAudioName);
+        }
+
+        List<AiTask> aiTasks = aiTaskMapper.selectList(Wrappers.<AiTask>lambdaQuery()
+                .eq(AiTask::getBizId, id));
+        List<Long> taskIds = aiTasks.stream().map(AiTask::getId).filter(Objects::nonNull).toList();
+        List<String> taskNos = aiTasks.stream().map(AiTask::getTaskNo).filter(StringUtils::hasText).toList();
+
+        List<Long> minutesIds = minutesMapper.selectList(Wrappers.<MeetingMinutes>lambdaQuery()
+                        .eq(MeetingMinutes::getMeetingId, id))
+                .stream().map(MeetingMinutes::getId).filter(Objects::nonNull).toList();
+        List<Long> todoIds = todoItemMapper.selectList(Wrappers.<TodoItem>lambdaQuery()
+                        .eq(TodoItem::getMeetingId, id))
+                .stream().map(TodoItem::getId).filter(Objects::nonNull).toList();
+
+        if (!taskNos.isEmpty()) {
+            aiBatchItemMapper.delete(Wrappers.<AiBatchItem>lambdaQuery()
+                    .in(AiBatchItem::getBatchTaskNo, taskNos));
+        }
+        if (!fileIds.isEmpty()) {
+            aiBatchItemMapper.delete(Wrappers.<AiBatchItem>lambdaQuery()
+                    .in(AiBatchItem::getFileId, fileIds));
+        }
+        if (!taskIds.isEmpty()) {
+            aiArtifactMapper.delete(Wrappers.<AiArtifact>lambdaQuery()
+                    .in(AiArtifact::getTaskId, taskIds));
+            aiCallLogMapper.delete(Wrappers.<AiCallLog>lambdaQuery()
+                    .in(AiCallLog::getTaskId, taskIds));
+            aiTaskMapper.delete(Wrappers.<AiTask>lambdaQuery()
+                    .in(AiTask::getId, taskIds));
+        }
+
+        notifyMessageMapper.delete(Wrappers.<NotifyMessage>lambdaQuery()
+                .eq(NotifyMessage::getBizType, "MEETING")
+                .eq(NotifyMessage::getBizId, id));
+        if (!todoIds.isEmpty()) {
+            notifyMessageMapper.delete(Wrappers.<NotifyMessage>lambdaQuery()
+                    .eq(NotifyMessage::getBizType, "TODO")
+                    .in(NotifyMessage::getBizId, todoIds));
+        }
+        if (!minutesIds.isEmpty()) {
+            notifyMessageMapper.delete(Wrappers.<NotifyMessage>lambdaQuery()
+                    .eq(NotifyMessage::getBizType, "MINUTES")
+                    .in(NotifyMessage::getBizId, minutesIds));
+        }
+
+        todoItemMapper.delete(Wrappers.<TodoItem>lambdaQuery()
+                .eq(TodoItem::getMeetingId, id));
+        minutesMapper.delete(Wrappers.<MeetingMinutes>lambdaQuery()
+                .eq(MeetingMinutes::getMeetingId, id));
+        meetingFileMapper.delete(Wrappers.<MeetingFile>lambdaQuery()
+                .eq(MeetingFile::getMeetingId, id));
         participantMapper.delete(Wrappers.<MeetingParticipant>lambdaQuery()
                 .eq(MeetingParticipant::getMeetingId, id));
         meetingMapper.deleteById(id);
+
+        auditService.record(operatorId, "MEETING", "DELETE", id, "删除会议：" + meeting.getTitle());
+
+        for (String storedName : storedNames) {
+            if (meetingFileMapper.selectCount(Wrappers.<MeetingFile>lambdaQuery()
+                    .eq(MeetingFile::getStoredName, storedName)) == 0) {
+                deleteStoredFile(storedName);
+            }
+        }
+    }
+
+    private String extractStoredName(String audioPath) {
+        if (!StringUtils.hasText(audioPath)) {
+            return null;
+        }
+        String normalized = audioPath.trim().replace('\\', '/');
+        int idx = normalized.lastIndexOf('/');
+        String name = idx >= 0 ? normalized.substring(idx + 1) : normalized;
+        return StringUtils.hasText(name) ? name : null;
+    }
+
+    private void deleteStoredFile(String storedName) {
+        if (!StringUtils.hasText(uploadDir) || !StringUtils.hasText(storedName)) {
+            return;
+        }
+        try {
+            Path dir = Paths.get(uploadDir).toAbsolutePath().normalize();
+            Path target = dir.resolve(storedName).normalize();
+            if (target.startsWith(dir)) {
+                Files.deleteIfExists(target);
+            }
+        } catch (IOException e) {
+            log.warn("删除会议关联磁盘文件失败：{}，{}", storedName, e.getMessage());
+        }
     }
 
     private void checkManagePermission(Meeting meeting, Long userId) {

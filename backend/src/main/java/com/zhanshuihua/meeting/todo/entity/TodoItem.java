@@ -29,6 +29,7 @@ public class TodoItem {
     private String source;
     private BigDecimal confidence;
     private String sourceQuote;
+    private String sourceFile;
     private Integer needReview;
     /** DRAFT=待确认，DISPATCHED=已派发 */
     private String dispatchStatus;

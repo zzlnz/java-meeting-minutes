@@ -123,7 +123,14 @@ public class WhisperTranscribeService implements TranscribeService {
         pb.redirectOutput(ProcessBuilder.Redirect.appendTo(logFile.toFile()));
 
         Process process = pb.start();
-        boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
+        boolean finished;
+        try {
+            finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            process.destroyForcibly();
+            Thread.currentThread().interrupt();
+            throw new BizException("转写任务已终止");
+        }
         if (!finished) {
             process.destroyForcibly();
             throw new BizException("转写进程超时（" + timeoutSeconds + "s）");

@@ -535,6 +535,9 @@ public class TodoService {
                 todo.setConfidence(d.getConfidence());
                 todo.setSourceQuote(d.getQuote() == null ? null
                         : (d.getQuote().length() > 500 ? d.getQuote().substring(0, 500) : d.getQuote()));
+                todo.setSourceFile(StringUtils.hasText(d.getSourceFile())
+                        ? (d.getSourceFile().length() > 255 ? d.getSourceFile().substring(0, 255) : d.getSourceFile())
+                        : null);
                 todo.setNeedReview(1);
                 todo.setDispatchStatus("DRAFT");
                 todoMapper.insert(todo);
@@ -616,6 +619,7 @@ public class TodoService {
             vo.setSource(todo.getSource());
             vo.setConfidence(todo.getConfidence());
             vo.setSourceQuote(todo.getSourceQuote());
+            vo.setSourceFile(todo.getSourceFile());
             vo.setNeedReview(todo.getNeedReview());
             vo.setDispatchStatus(todo.getDispatchStatus());
             vo.setDispatcherId(todo.getDispatcherId());

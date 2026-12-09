@@ -160,4 +160,48 @@ class MinutesReviewerTest {
 
         assertTrue(result.clean());
     }
+
+    @Test
+    @DisplayName("英文依据存在大小写、标点或轻微删改时仍可定位不降置信度")
+    void 英文依据容错定位() {
+        String enTranscript = "Liu Yang, please scan the developer portal for broken links and verify examples before Friday.";
+        TodoDraft draft = todo("扫描开发者门户断链并验证示例",
+                "Please scan developer portal broken links and verify examples", "0.90");
+        minutes.setTodos(List.of(draft));
+
+        MinutesReviewer.ReviewResult result = reviewer.review(minutes, enTranscript, "Weekly Sync");
+
+        assertEquals(0, result.unverifiableQuotes());
+        assertFalse(draft.isNeedReview());
+        assertEquals(0, new BigDecimal("0.90").compareTo(draft.getConfidence()));
+    }
+
+    @Test
+    @DisplayName("粤语口语依据前部轻微改写时通过中段锚点仍可定位")
+    void 粤语依据中段定位() {
+        String yueTranscript = "张三，麻烦你喺下礼拜二之前，将定稿模板统一导入客服系统，后台配置上线。";
+        TodoDraft draft = todo("导入定稿模板并配置上线",
+                "请在礼拜二之前将定稿模板统一导入客服系统后台配置上线", "0.90");
+        minutes.setTodos(List.of(draft));
+
+        MinutesReviewer.ReviewResult result = reviewer.review(minutes, yueTranscript, "客服沟通会");
+
+        assertEquals(0, result.unverifiableQuotes());
+        assertFalse(draft.isNeedReview());
+    }
+
+    @Test
+    @DisplayName("英文会议中完全编造的原文依据仍被封顶至 0.50")
+    void 英文编造依据仍降分() {
+        String enTranscript = "Let us review the Q4 release checklist next Monday.";
+        TodoDraft draft = todo("升级生产数据库版本",
+                "Upgrade production database cluster before December", "0.90");
+        minutes.setTodos(List.of(draft));
+
+        MinutesReviewer.ReviewResult result = reviewer.review(minutes, enTranscript, "Release Sync");
+
+        assertEquals(1, result.unverifiableQuotes());
+        assertTrue(draft.isNeedReview());
+        assertEquals(0, new BigDecimal("0.50").compareTo(draft.getConfidence()));
+    }
 }

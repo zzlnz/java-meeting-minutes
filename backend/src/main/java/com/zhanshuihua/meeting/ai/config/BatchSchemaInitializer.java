@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.stereotype.Component;
@@ -41,11 +42,13 @@ public class BatchSchemaInitializer {
             new ColumnDef("ai_task", "asr_model", "VARCHAR(128) NULL COMMENT '实际执行转写的 ASR 模型'"),
             new ColumnDef("meeting_minutes", "batch_task_no", "VARCHAR(64) NULL COMMENT '批量任务号'"),
             new ColumnDef("meeting_minutes", "source_files", "LONGTEXT NULL COMMENT '来源文件 JSON'"),
-            new ColumnDef("meeting_minutes", "conflicts", "LONGTEXT NULL COMMENT '跨文件冲突 JSON'")
+            new ColumnDef("meeting_minutes", "conflicts", "LONGTEXT NULL COMMENT '跨文件冲突 JSON'"),
+            new ColumnDef("todo_item", "source_file", "VARCHAR(255) NULL COMMENT 'AI 抽取来源文件名'")
     );
 
     private final DataSource dataSource;
 
+    @Order(10)
     @EventListener(ApplicationReadyEvent.class)
     public void init() {
         try (Connection conn = dataSource.getConnection()) {

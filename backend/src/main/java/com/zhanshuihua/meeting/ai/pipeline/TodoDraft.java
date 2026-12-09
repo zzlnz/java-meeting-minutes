@@ -19,5 +19,6 @@ public class TodoDraft {
     private String priority = "NORMAL";
     private BigDecimal confidence;
     private String quote;
+    private String sourceFile;
     private boolean needReview;
 }

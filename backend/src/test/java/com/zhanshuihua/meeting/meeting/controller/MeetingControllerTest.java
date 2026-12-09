@@ -119,6 +119,17 @@ class MeetingControllerTest {
     }
 
     @Test
+    @DisplayName("删除会议成功返回 ok")
+    void deleteValidMeetingReturnsOk() throws Exception {
+        mockMvc.perform(delete("/api/meeting/1")
+                        .param("operatorId", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+
+        verify(meetingService).delete(1L, 1L);
+    }
+
+    @Test
     @DisplayName("状态流转越权返回 403")
     void changeStatusForbiddenReturns403() throws Exception {
         doThrow(new BizException(403, "无权操作该会议"))

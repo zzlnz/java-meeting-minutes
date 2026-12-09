@@ -1,47 +1,20 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#f5f5f7">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#f4f5f8" />
+  <meta name="app-entry" content="demo" />
+  <meta name="description" content="演示模式 · 会议智记" />
   <title>演示模式 · 会议智记</title>
-  <link rel="stylesheet" href="/app.css?v=20261209p7">
+  <link rel="icon" type="image/svg+xml" href="/brand.svg" />
+  <script type="module" crossorigin src="/assets/rolldown-runtime-Dl_DZoUm.js"></script>
+  <script type="module" crossorigin src="/assets/vendor-react-BjpmE5Gf.js"></script>
+  <script type="module" crossorigin src="/assets/vendor-ui-SvLoosma.js"></script>
+  <script type="module" crossorigin src="/assets/main-t7x0913c.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/main-BQypyoVG.css">
 </head>
-<body class="login-body">
-  <div class="login-card demo-login-card">
-    <div class="brand-mark demo-login-mark"><img src="/brand.svg" alt=""></div>
-    <h1 class="demo-login-title">正在进入演示模式</h1>
-    <p class="muted demo-login-sub" id="who">使用管理员 chen 登录，请稍候…</p>
-    <div class="error" id="err" role="alert" aria-live="polite"></div>
-  </div>
-  <script>
-    (async function () {
-      const account = new URLSearchParams(location.search).get('account') || 'chen';
-      document.getElementById('who').textContent = '使用 ' + account + ' 登录，请稍候…';
-      const existing = localStorage.getItem('meetingUser');
-      if (existing) {
-        try {
-          if (JSON.parse(existing).account === account) {
-            location.href = '/app.html';
-            return;
-          }
-        } catch (e) {}
-        localStorage.removeItem('meetingUser');
-      }
-      try {
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ account, password: '123456' })
-        });
-        const json = await res.json();
-        if (!json || json.code !== 0) throw new Error(json.message || '登录失败');
-        localStorage.setItem('meetingUser', JSON.stringify(json.data));
-        location.href = '/app.html';
-      } catch (e) {
-        document.getElementById('err').textContent = e.message;
-      }
-    })();
-  </script>
+<body>
+  <div id="root"></div>
 </body>
 </html>

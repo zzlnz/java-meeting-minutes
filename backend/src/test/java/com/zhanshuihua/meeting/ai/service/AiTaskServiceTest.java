@@ -1,5 +1,7 @@
 package com.zhanshuihua.meeting.ai.service;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.zhanshuihua.meeting.ai.config.AiProperties;
 import com.zhanshuihua.meeting.ai.entity.AiBatchItem;
 import com.zhanshuihua.meeting.ai.entity.AiTask;
@@ -10,6 +12,8 @@ import com.zhanshuihua.meeting.file.entity.MeetingFile;
 import com.zhanshuihua.meeting.file.mapper.MeetingFileMapper;
 import com.zhanshuihua.meeting.meeting.entity.Meeting;
 import com.zhanshuihua.meeting.meeting.service.MeetingService;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -22,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @DisplayName("AiTaskService 任务查询")
@@ -30,15 +35,27 @@ class AiTaskServiceTest {
     private AiTaskMapper taskMapper;
     private AiBatchItemMapper batchItemMapper;
     private MeetingService meetingService;
+    private AiTaskRunner taskRunner;
+    private MeetingFileMapper fileMapper;
     private AiTaskService service;
+
+    @BeforeAll
+    static void initTableInfo() {
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, AiTask.class);
+        TableInfoHelper.initTableInfo(assistant, AiBatchItem.class);
+        TableInfoHelper.initTableInfo(assistant, MeetingFile.class);
+    }
 
     @BeforeEach
     void setUp() {
         taskMapper = mock(AiTaskMapper.class);
         batchItemMapper = mock(AiBatchItemMapper.class);
         meetingService = mock(MeetingService.class);
-        service = new AiTaskService(taskMapper, meetingService, mock(AiTaskRunner.class),
-                mock(MeetingFileMapper.class), batchItemMapper, new AiProperties());
+        taskRunner = mock(AiTaskRunner.class);
+        fileMapper = mock(MeetingFileMapper.class);
+        service = new AiTaskService(taskMapper, meetingService, taskRunner,
+                fileMapper, batchItemMapper, new AiProperties());
     }
 
     @Test
@@ -182,5 +199,40 @@ class AiTaskServiceTest {
                 () -> service.createBatch(1L, List.of(file)));
 
         assertEquals(409, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("运行中任务可手动终止并中断工作线程")
+    void cancelRunningTaskMarksFailedAndCancelsRunner() {
+        AiTask task = new AiTask();
+        task.setId(5L);
+        task.setTaskNo("t-run");
+        task.setBizId(26L);
+        task.setStatus("TRANSCRIBING");
+        task.setProgress(8);
+        when(taskMapper.selectOne(any())).thenReturn(task);
+
+        var vo = service.cancel("t-run", 1L);
+
+        assertEquals("FAILED", vo.getStatus());
+        assertNotNull(vo.getErrorMsg());
+        verify(taskMapper).update(any(), any());
+        verify(fileMapper).update(any(), any());
+        verify(taskRunner).cancel("t-run");
+    }
+
+    @Test
+    @DisplayName("非运行中任务拒绝终止")
+    void cancelNonRunningTaskRejected() {
+        AiTask task = new AiTask();
+        task.setId(6L);
+        task.setTaskNo("t-done");
+        task.setBizId(26L);
+        task.setStatus("SUCCESS");
+        when(taskMapper.selectOne(any())).thenReturn(task);
+
+        BizException ex = assertThrows(BizException.class, () -> service.cancel("t-done", 1L));
+
+        assertEquals(400, ex.getCode());
     }
 }

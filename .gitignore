@@ -8,6 +8,9 @@ backend/target/
 
 # Runtime uploads (may contain meeting recordings; never commit)
 backend/uploads/
+uploads/
+test-audio/
+会议音频4_10分钟轻量测试.mp3
 
 # Local secrets / local config (tracked examples only)
 backend/application-local.yml
@@ -51,3 +54,8 @@ artifacts/
 
 # 项目自身归档备份（约 132MB，内容可由源码与 Git 历史重建）
 /javaee期末大作业.zip
+
+# Frontend workspace & build artifacts
+frontend/node_modules/
+frontend/dist/
+frontend/*.log

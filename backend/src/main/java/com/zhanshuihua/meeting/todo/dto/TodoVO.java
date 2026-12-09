@@ -28,6 +28,7 @@ public class TodoVO {
     private String source;
     private BigDecimal confidence;
     private String sourceQuote;
+    private String sourceFile;
     private Integer needReview;
     private String dispatchStatus;
     private Long dispatcherId;

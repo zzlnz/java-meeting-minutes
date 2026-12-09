@@ -78,4 +78,36 @@ class AssigneeResolverTest {
         assertNull(r.userId());
         assertTrue(r.needReview());
     }
+
+    @Test
+    @DisplayName("英文会议中可通过账号拼音匹配白名单并验证原文点名")
+    void resolveEnglishPinyinAssignee() {
+        List<UserRef> refs = List.of(
+                new UserRef(2L, "李四", "lisi"),
+                new UserRef(3L, "刘洋", "liuyang")
+        );
+
+        var r1 = resolver.resolve("刘洋", "Liu Yang, please verify the portal links before Friday.",
+                refs, "Liu Yang, please verify the portal links before Friday.");
+        assertEquals(3L, r1.userId());
+        assertEquals("刘洋", r1.name());
+        assertFalse(r1.needReview());
+
+        var r2 = resolver.resolve("Li Si", "Li Si will audit the old wiki pages.",
+                refs, "Li Si will audit the old wiki pages.");
+        assertEquals(2L, r2.userId());
+        assertEquals("李四", r2.name());
+        assertFalse(r2.needReview());
+    }
+
+    @Test
+    @DisplayName("英文纯臆造人名仍会被拒绝置空")
+    void rejectUnknownEnglishName() {
+        List<UserRef> refs = List.of(new UserRef(3L, "刘洋", "liuyang"));
+        var r = resolver.resolve("Michael", "Michael will prepare the deck.",
+                refs, "Michael will prepare the deck.");
+
+        assertNull(r.userId());
+        assertTrue(r.needReview());
+    }
 }
