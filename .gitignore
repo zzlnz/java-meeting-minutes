@@ -9,7 +9,7 @@ backend/target/
 # Runtime uploads (may contain meeting recordings; never commit)
 backend/uploads/
 uploads/
-test-audio/
+# test-audio/ 是多语种评测样本与黄金标准，已纳入版本管理
 会议音频4_10分钟轻量测试.mp3
 
 # Local secrets / local config (tracked examples only)
