@@ -38,7 +38,7 @@ class AiSettingsControllerTest {
         vo.setSuccess(true);
         vo.setMessage("连接成功");
         vo.setProvider("ollama");
-        vo.setModel("MiniCPM5-15B-A2.5B");
+        vo.setModel("qwen3.5:9b");
         vo.setLatencyMs(340);
         vo.setAsr(asr);
 
@@ -48,11 +48,11 @@ class AiSettingsControllerTest {
         mockMvc.perform(post("/api/ai/settings/test")
                         .param("operatorId", "1")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"provider\":\"ollama\",\"localModel\":\"MiniCPM5-15B-A2.5B\",\"asrEngineType\":\"16k_zh-PY\"}"))
+                        .content("{\"provider\":\"ollama\",\"localModel\":\"qwen3.5:9b\",\"asrEngineType\":\"16k_zh-PY\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.success").value(true))
-                .andExpect(jsonPath("$.data.model").value("MiniCPM5-15B-A2.5B"))
+                .andExpect(jsonPath("$.data.model").value("qwen3.5:9b"))
                 .andExpect(jsonPath("$.data.asr.success").value(true))
                 .andExpect(jsonPath("$.data.asr.engineType").value("16k_zh-PY"))
                 .andExpect(jsonPath("$.data.asr.detail").value("TaskId=998877"));

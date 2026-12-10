@@ -36,7 +36,7 @@ class OllamaLlmClientTest {
             int status;
             if (reqMap.containsKey("think")) {
                 status = 400;
-                respBytes = "{\"error\":\"\\\"MiniCPM5-15B-A2.5B\\\" does not support thinking\"}"
+                respBytes = "{\"error\":\"\\\"qwen3.5:9b\\\" does not support thinking\"}"
                         .getBytes(StandardCharsets.UTF_8);
             } else {
                 status = 200;
@@ -55,7 +55,7 @@ class OllamaLlmClientTest {
             props.getLlm().setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort());
             OllamaLlmClient client = new OllamaLlmClient(props);
 
-            assertEquals("MiniCPM5-15B-A2.5B", client.model());
+            assertEquals("qwen3.5:9b", client.model());
             LlmClient.LlmResponse response = client.chat("system", "user");
 
             assertEquals("{\"ok\":true}", response.getContent());

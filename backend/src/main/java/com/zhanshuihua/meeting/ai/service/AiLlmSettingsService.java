@@ -50,7 +50,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public class AiLlmSettingsService {
 
     private static final String DEFAULT_LOCAL_URL = "http://127.0.0.1:11434";
-    private static final String DEFAULT_LOCAL_MODEL = "MiniCPM5-15B-A2.5B";
+    private static final String DEFAULT_LOCAL_MODEL = "qwen3.5:9b";
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final AiProperties aiProperties;

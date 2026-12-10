@@ -86,7 +86,7 @@ ai:
     # 切换示例：AI_LLM_PROVIDER=cloud AI_LLM_BASE_URL=... AI_LLM_MODEL=... AI_LLM_API_KEY=...
     provider: "${AI_LLM_PROVIDER:ollama}"
     base-url: "${AI_LLM_BASE_URL:http://127.0.0.1:11434}"
-    model: "${AI_LLM_MODEL:MiniCPM5-15B-A2.5B}"
+    model: "${AI_LLM_MODEL:qwen3.5:9b}"
     api-key: "${AI_LLM_API_KEY:}"
     json-mode: "${AI_LLM_JSON_MODE:true}"
     # 前端保存的运行时配置；文件存在时优先于上面的环境变量

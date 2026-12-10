@@ -97,11 +97,11 @@ class AiLlmSettingsServiceTest {
     }
 
     @Test
-    @DisplayName("默认本地模型为 MiniCPM5-15B-A2.5B")
-    void defaultLocalModelIsMiniCpm5() {
+    @DisplayName("默认本地模型为 qwen3.5:9b")
+    void defaultLocalModelIsQwen35() {
         AiLlmSettingsVO vo = service.get();
-        assertEquals("MiniCPM5-15B-A2.5B", vo.getLocalModel());
-        assertEquals("MiniCPM5-15B-A2.5B", aiProperties.getLlm().getModel());
+        assertEquals("qwen3.5:9b", vo.getLocalModel());
+        assertEquals("qwen3.5:9b", aiProperties.getLlm().getModel());
     }
 
     @Test
@@ -111,7 +111,7 @@ class AiLlmSettingsServiceTest {
         AiLlmSettingsForm form = new AiLlmSettingsForm();
         form.setProvider("ollama");
         form.setLocalBaseUrl("http://127.0.0.1:11434");
-        form.setLocalModel("MiniCPM5-15B-A2.5B");
+        form.setLocalModel("qwen3.5:9b");
         form.setAsrEngineType("local_yue");
 
         AiLlmSettingsVO saved = service.save(form, 1L);

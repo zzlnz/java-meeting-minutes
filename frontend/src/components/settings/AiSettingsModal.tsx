@@ -55,13 +55,13 @@ interface SavedSnapshot {
 }
 
 const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
-const DEFAULT_LOCAL_MODEL = 'MiniCPM5-15B-A2.5B';
+const DEFAULT_LOCAL_MODEL = 'qwen3.5:9b';
 const DEFAULT_CLOUD_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
 const DEFAULT_CLOUD_MODEL = 'qwen-max';
 
 const OLLAMA_PRESETS = [
-  { value: 'MiniCPM5-15B-A2.5B', label: 'MiniCPM5-15B-A2.5B（默认）' },
-  { value: 'qwen3.5:9b', label: 'qwen3.5:9b' },
+  { value: 'qwen3.5:9b', label: 'qwen3.5:9b（默认）' },
+  { value: 'MiniCPM5-15B-A2.5B', label: 'MiniCPM5-15B-A2.5B' },
   { value: 'gpt-oss:20b', label: 'gpt-oss:20b' },
 ];
 
