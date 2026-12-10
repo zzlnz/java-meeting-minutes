@@ -22,7 +22,9 @@ class PdfMinutesWriterTest {
             "C:/Windows/Fonts/simhei.ttf",
             "C:/Windows/Fonts/Deng.ttf",
             "C:/Windows/Fonts/simkai.ttf",
-            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttf");
+            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+            "/Library/Fonts/Arial Unicode.ttf");
 
     private final PdfMinutesWriter writer = new PdfMinutesWriter();
 

@@ -43,7 +43,9 @@ public class PdfMinutesWriter {
             "C:/Windows/Fonts/Deng.ttf",
             "C:/Windows/Fonts/simkai.ttf",
             "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttf",
-            "/System/Library/Fonts/STHeiti Light.ttc");
+            "/System/Library/Fonts/STHeiti Light.ttc",
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+            "/Library/Fonts/Arial Unicode.ttf");
 
     @Value("${minutes.export.pdf-font:}")
     private String configuredFont;
