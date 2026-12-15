@@ -1,3 +1,10 @@
+/**
+ * 前端统一 API 层。
+ * 1. 所有请求经 apiFetch 发出：自动带 Cookie（同源会话）、JSON 序列化、统一解包 Result<T>；
+ * 2. 后端业务错误码 code !== 0 时抛出 ApiError，由全局错误提示/拦截器处理；
+ * 3. 按业务域拆成 authApi / meetingApi / minutesApi / todoApi 等对象，页面只调用这些方法，
+ *    不直接拼 fetch，便于统一改前缀、加参数和做类型约束。
+ */
 import type {
   AiAsrTestVO,
   AiLlmSettingsForm,
@@ -29,6 +36,7 @@ import type {
   UserVO,
 } from '@/types/api';
 
+/** 业务异常：携带后端 code，便于按错误类型做不同交互 */
 export class ApiError extends Error {
   code?: number;
   constructor(message: string, code?: number) {
@@ -38,6 +46,13 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * 通用请求封装。
+ * - FormData 不设置 Content-Type，由浏览器自动带 boundary；
+ * - 非字符串 body 自动 JSON.stringify；
+ * - HTTP 状态异常或响应不是合法 JSON 时，抛出带 HTTP 状态码的 ApiError；
+ * - 约定后端返回 { code, message, data }，code === 0 视为成功并直接返回 data。
+ */
 export async function apiFetch<T>(
   path: string,
   options: Omit<RequestInit, 'body'> & { body?: unknown } = {},
@@ -75,6 +90,7 @@ export async function apiFetch<T>(
   return json.data;
 }
 
+/** 部门树拍平为带层级的一维数组，供下拉选择器缩进展示 */
 export function flattenDeptTree(nodes: DeptTreeNode[], level = 0): FlatDeptOption[] {
   const out: FlatDeptOption[] = [];
   for (const node of nodes || []) {
@@ -86,6 +102,7 @@ export function flattenDeptTree(nodes: DeptTreeNode[], level = 0): FlatDeptOptio
   return out;
 }
 
+/** 下载文件：从 Content-Disposition 解析文件名，失败时用 fallbackName；JSON 错误体转成异常 */
 export async function downloadFile(url: string, fallbackName: string): Promise<void> {
   const res = await fetch(url, { credentials: 'same-origin' });
   const contentType = res.headers.get('Content-Type') || '';
@@ -95,12 +112,13 @@ export async function downloadFile(url: string, fallbackName: string): Promise<v
       const json = (await res.json()) as { message?: string };
       if (json?.message) msg = json.message;
     } catch {
-      // ignore
+      // 响应不是 JSON 时保留默认错误文案
     }
     throw new ApiError(msg, res.status);
   }
   const blob = await res.blob();
   const disposition = res.headers.get('Content-Disposition') || '';
+  // 优先解析 RFC 5987 的 UTF-8 文件名（filename*=UTF-8''xxx）
   const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
   const name = match ? decodeURIComponent(match[1]) : fallbackName;
   const objUrl = URL.createObjectURL(blob);
@@ -113,6 +131,11 @@ export async function downloadFile(url: string, fallbackName: string): Promise<v
   URL.revokeObjectURL(objUrl);
 }
 
+/**
+ * 计算文件 SHA-256 指纹，用于上传前秒传/重复文件校验。
+ * 文本类文件先统一换行符并去 BOM，避免 CRLF/LF 差异导致同一内容哈希不同；
+ * 超过 150MB 的二进制文件跳过哈希（浏览器计算耗时过长），返回 null 由后端按大小判断。
+ */
 export async function computeFileSha256(file: File): Promise<string | null> {
   if (!file || typeof window === 'undefined' || !window.crypto?.subtle) return null;
   try {
@@ -136,6 +159,7 @@ export async function computeFileSha256(file: File): Promise<string | null> {
   }
 }
 
+/** 认证相关接口 */
 export const authApi = {
   login: (account: string, password: string) =>
     apiFetch<UserVO>('/api/auth/login', {
@@ -144,6 +168,7 @@ export const authApi = {
     }),
 };
 
+/** AI 引擎与模型设置：状态查询、保存、连通性测试、ASR 测试 */
 export const aiApi = {
   status: () => apiFetch<AiStatusVO>('/api/ai/status'),
   getSettings: () => apiFetch<AiLlmSettingsVO>('/api/ai/settings'),
@@ -164,6 +189,7 @@ export const aiApi = {
     }),
 };
 
+/** 站内信：未读数、列表、单条已读、全部已读 */
 export const notifyApi = {
   unreadCount: (userId: number) =>
     apiFetch<{ count?: number; unread?: number }>(`/api/notify/unread-count?userId=${userId}`),
@@ -180,6 +206,7 @@ export const notifyApi = {
     apiFetch<void>(`/api/notify/read-all?userId=${userId}`, { method: 'POST' }),
 };
 
+/** 组织架构：部门树/增删改、用户分页/增删改 */
 export const orgApi = {
   deptTree: () => apiFetch<DeptTreeNode[]>('/api/dept/tree'),
   createDept: (form: DeptFormPayload, operatorId: number) =>
@@ -204,6 +231,7 @@ export const orgApi = {
     apiFetch<void>(`/api/user/${id}?operatorId=${operatorId}`, { method: 'DELETE' }),
 };
 
+/** 全局搜索：会议/纪要/待办/文件跨表检索 */
 export const searchApi = {
   search: (keyword: string, limit = 5) => {
     const qs = new URLSearchParams();
@@ -213,6 +241,7 @@ export const searchApi = {
   },
 };
 
+/** 会议：分页、详情、增改删、状态流转、转写文本 */
 export const meetingApi = {
   page: (params: { page?: number; size?: number; status?: string; keyword?: string; deptId?: number } = {}) => {
     const qs = new URLSearchParams();
@@ -245,6 +274,7 @@ export const meetingApi = {
   transcript: (id: number) => apiFetch<MeetingTranscriptVO>(`/api/meeting/${id}/transcript`),
 };
 
+/** 会议纪要：版本查询、手动保存/发布、AI 抽取、Word/PDF 导出 */
 export const minutesApi = {
   latest: (meetingId: number) => apiFetch<MeetingMinutesVO | null>(`/api/minutes/meeting/${meetingId}/latest`),
   versions: (meetingId: number) => apiFetch<MeetingMinutesVO[]>(`/api/minutes/meeting/${meetingId}/versions`),
@@ -254,6 +284,7 @@ export const minutesApi = {
     apiFetch<void>(`/api/minutes/${id}?userId=${userId}`, { method: 'PUT', body: form }),
   publish: (id: number, userId: number) =>
     apiFetch<void>(`/api/minutes/${id}/publish?userId=${userId}`, { method: 'POST' }),
+  // 粘贴文字 -> AI 抽取议题/决策/待办候选（只返回草稿，不落库）
   extract: (meetingId: number, summary: string, userId: number) =>
     apiFetch<MinutesExtractResult>(`/api/minutes/ai/extract?userId=${userId}`, {
       method: 'POST',
@@ -266,6 +297,7 @@ export const minutesApi = {
     ),
 };
 
+/** 会议文件：分页、秒传校验、上传、批量解析、标签、删除、文本读取 */
 export const fileApi = {
   page: (params: { meetingId: number; page?: number; size?: number; category?: string; keyword?: string }) => {
     const qs = new URLSearchParams();
@@ -324,6 +356,7 @@ export const fileApi = {
     apiFetch<AiTaskVO>(`/api/file/${id}/parse?operatorId=${operatorId}`, { method: 'POST' }),
 };
 
+/** AI 异步任务：创建、查询最新/运行中/详情、重试、取消（前端轮询任务状态） */
 export const aiTaskApi = {
   create: (meetingId: number, operatorId: number) =>
     apiFetch<AiTaskVO>(`/api/ai/task?meetingId=${meetingId}&operatorId=${operatorId}`, {
@@ -342,6 +375,7 @@ export const aiTaskApi = {
     }),
 };
 
+/** 待办：统计、多条件分页、状态流转、派发/批量派发/改派、增改删、逾期扫描 */
 export const todoApi = {
   summary: (userId: number) => apiFetch<TodoSummaryVO>(`/api/todo/summary?userId=${userId}`),
   page: (params: {

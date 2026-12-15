@@ -21,8 +21,13 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * 五段流水线：切块 -> 逐块抽取 -> 归并 -> 规则归一化。
+ * 纪要抽取流水线：切块 -> 逐块抽取 -> 归并 -> 规则归一化。
  * 模型只产出草稿，落库由 MinutesService / TodoService 负责。
+ *
+ * 设计要点：
+ * 1. 长会议先按字符数切块（带重叠），避免超出模型上下文；
+ * 2. 每块独立调用大模型，再用一次归并调用合并；归并失败自动降级为本地规则合并；
+ * 3. 模型输出的负责人、截止时间、置信度都要经过规则层二次校正，AI 不直接写业务表。
  */
 @Slf4j
 @Service
@@ -39,13 +44,23 @@ public class MinutesPipeline {
     private final DateResolver dateResolver;
     private final TodoDeduper todoDeduper;
     private final AiTraceService traceService;
+    // 忽略模型多返回的未知字段，避免提示词调整后反序列化直接报错
     private final ObjectMapper mapper = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
+    /** 按配置的块大小与重叠长度切分转写文本 */
     public List<String> segment(String transcript) {
         return chunker.split(transcript, props.getLlm().getChunkSize(), props.getLlm().getChunkOverlap());
     }
 
+    /**
+     * 抽取单个文本块：把会议元信息、参会人白名单、块序号和正文组装成提示词，
+     * 调用大模型并解析为结构化 JSON。
+     *
+     * @param index 当前块序号（从 0 开始）
+     * @param total 总块数，用于提示词告知模型进度
+     * @param names 参会人白名单，约束模型只能从名单中填负责人
+     */
     public AiMinutesJson extract(Long taskId, Meeting meeting, String chunk,
                                  int index, int total, List<String> names) {
         String userPrompt = PromptTemplates.extractUser(
@@ -54,6 +69,7 @@ public class MinutesPipeline {
         long start = System.currentTimeMillis();
         try {
             LlmClient.LlmResponse response = llmClient.chat(PromptTemplates.extractSystem(), userPrompt);
+            // 完整记录请求/响应，便于 AI 任务追踪与答辩演示
             traceService.call(taskId, "EXTRACT#" + index, userPrompt, response);
             AiMinutesJson json = mapper.readValue(response.getContent(), AiMinutesJson.class);
             sanitize(json);
@@ -66,6 +82,11 @@ public class MinutesPipeline {
         }
     }
 
+    /**
+     * 归并同一份会议的多个文本块结果。
+     * 只有一块时无需调用模型；多块时让模型做跨块去重与摘要压缩，
+     * 模型调用失败则降级为本地拼接 + 规则去重，保证任务不整体失败。
+     */
     public AiMinutesJson merge(Long taskId, Meeting meeting, List<AiMinutesJson> parts) {
         if (parts.isEmpty()) {
             return new AiMinutesJson();
@@ -105,6 +126,7 @@ public class MinutesPipeline {
             return only;
         }
         try {
+            // 带上文件名/分类，让模型知道每条结论来自哪个附件
             List<Map<String, Object>> payload = new ArrayList<>();
             for (FileExtract file : files) {
                 payload.add(Map.of(
@@ -125,16 +147,23 @@ public class MinutesPipeline {
             log.warn("跨文件归并调用失败，退化为本地合并：{}", e.getMessage());
             List<AiMinutesJson> parts = files.stream().map(FileExtract::getResult).toList();
             AiMinutesJson merged = mergeLocal(parts);
+            // 本地合并不会产出冲突，需要单独把各文件的冲突项收集回来
             merged.setConflicts(collectConflicts(parts));
             traceService.artifact(taskId, "MERGE_FILES_FALLBACK", merged);
             return merged;
         }
     }
 
+    /**
+     * 规则归一化：把模型原始输出转成可落库的待办草稿。
+     * 负责摘要兜底、议题/决策去重、负责人解析、截止时间换算、置信度计算。
+     * 所有草稿 needReview=true，必须人工确认后才会进入待办表。
+     */
     public NormalizedMinutes normalize(AiMinutesJson merged, Meeting meeting,
                                        List<UserRef> whitelist, String transcript) {
         NormalizedMinutes out = new NormalizedMinutes();
 
+        // 摘要超长截断；模型没给摘要时，用前 4 个议题标题拼一个兜底摘要
         String summary = merged.getSummary() == null ? "" : merged.getSummary().trim();
         if (summary.length() > MAX_SUMMARY_LENGTH) {
             summary = summary.substring(0, MAX_SUMMARY_LENGTH);
@@ -155,6 +184,7 @@ public class MinutesPipeline {
 
         List<TodoDraft> todos = new ArrayList<>();
         for (AiMinutesJson.TodoCandidate candidate : merged.getTodos()) {
+            // 空内容直接丢弃，避免模型凑数产生空待办
             if (candidate == null || candidate.getContent() == null || candidate.getContent().isBlank()) {
                 continue;
             }
@@ -167,13 +197,17 @@ public class MinutesPipeline {
             draft.setPriority(normalizePriority(candidate.getPriority()));
             draft.setNeedReview(true);   // AI 产出的一律先待人工确认
 
+            // 负责人解析：优先用模型给的姓名，匹配不上时回退到原文 quote 中找人名
             AssigneeResolver.Resolved assignee = assigneeResolver.resolve(
                     candidate.getAssignee(), candidate.getQuote(), whitelist, transcript);
             draft.setAssigneeId(assignee.userId());
             draft.setAssigneeName(assignee.name());
 
+            // 自然语言时间（"下周五之前"）换算为具体截止时间，基准是会议开始时间
             draft.setDueTime(dateResolver.resolve(candidate.getDueText(), meeting.getStartTime()));
 
+            // 置信度评分：基础 0.9，负责人需复核、无截止时间、无原文依据分别扣分，
+            // 最终限制在 0.30~0.95，前端据此高亮需要人工核对的字段
             double confidence = 0.9;
             if (assignee.needReview()) {
                 confidence -= 0.2;
@@ -191,12 +225,14 @@ public class MinutesPipeline {
                     content, assignee.name(), draft.getDueTime(), assignee.needReview());
             todos.add(draft);
         }
+        // 待办去重需要参会人名单做姓名归一（如"刘洋"/"Liu Yang"视为同一人）
         List<String> knownNames = whitelist == null ? List.of()
                 : whitelist.stream().map(UserRef::name).filter(Objects::nonNull).toList();
         out.setTodos(todoDeduper.dedupe(todos, knownNames));
         return out;
     }
 
+    /** 本地合并兜底：拼接各块文本，再走规则去重（不调用大模型） */
     private AiMinutesJson mergeLocal(List<AiMinutesJson> parts) {
         AiMinutesJson merged = new AiMinutesJson();
         StringBuilder summary = new StringBuilder();
@@ -224,6 +260,7 @@ public class MinutesPipeline {
         return merged;
     }
 
+    /** 收集各块的观点冲突并按内容去重 */
     private List<AiMinutesJson.Conflict> collectConflicts(List<AiMinutesJson> parts) {
         List<AiMinutesJson.Conflict> conflicts = new ArrayList<>();
         for (AiMinutesJson part : parts) {
@@ -234,6 +271,7 @@ public class MinutesPipeline {
         return dedupeConflicts(conflicts);
     }
 
+    /** 冲突去重：议题 + 两种对立说法拼成唯一键，保持首次出现顺序 */
     private List<AiMinutesJson.Conflict> dedupeConflicts(List<AiMinutesJson.Conflict> conflicts) {
         Set<String> keys = new LinkedHashSet<>();
         List<AiMinutesJson.Conflict> result = new ArrayList<>();
@@ -251,6 +289,7 @@ public class MinutesPipeline {
         return result;
     }
 
+    /** 议题去重：标题完全相同或文本近似视为同一议题；合并来源文件，保留更长的结论 */
     private List<AiMinutesJson.Topic> dedupeTopics(List<AiMinutesJson.Topic> topics) {
         List<AiMinutesJson.Topic> result = new ArrayList<>();
         for (AiMinutesJson.Topic topic : topics) {
@@ -267,6 +306,7 @@ public class MinutesPipeline {
                 topic.setSourceFiles(mergeSourceList(topic.getSourceFiles()));
                 result.add(topic);
             } else {
+                // 同一议题来自多个文件：合并来源，并保留信息更完整的结论
                 existing.setSourceFiles(mergeSourceList(existing.getSourceFiles(), topic.getSourceFiles()));
                 if (hasText(topic.getConclusion())) {
                     String candidateConclusion = topic.getConclusion().trim();
@@ -280,6 +320,7 @@ public class MinutesPipeline {
         return result;
     }
 
+    /** 标题精确相等或编辑距离近似（TextSimilarity）时判定为同一议题 */
     private AiMinutesJson.Topic findNearTopic(List<AiMinutesJson.Topic> topics, String title) {
         for (AiMinutesJson.Topic existing : topics) {
             String existingTitle = existing.getTitle();
@@ -290,6 +331,7 @@ public class MinutesPipeline {
         return null;
     }
 
+    /** 决策去重：先归一化措辞，再用轻量语义规则判断是否为同一决定；合并来源与原文依据 */
     private List<AiMinutesJson.Decision> dedupeDecisions(List<AiMinutesJson.Decision> decisions) {
         List<AiMinutesJson.Decision> result = new ArrayList<>();
         List<String> keys = new ArrayList<>();
@@ -316,6 +358,7 @@ public class MinutesPipeline {
             }
             AiMinutesJson.Decision existing = result.get(match);
             existing.setSourceFiles(mergeSourceList(existing.getSourceFiles(), decision.getSourceFiles()));
+            // 已有决策缺少原文引用时，用新块的引用补上
             if (!hasText(existing.getQuote()) && hasText(decision.getQuote())) {
                 existing.setQuote(decision.getQuote());
             }
@@ -362,6 +405,7 @@ public class MinutesPipeline {
         if (tailA.isEmpty() || tailB.isEmpty()) {
             return true;
         }
+        // 尾部只要存在任意一个连续两字片段相同，即认为措辞相近
         for (int i = 0; i + 1 < tailA.length(); i++) {
             if (tailB.contains(tailA.substring(i, i + 2))) {
                 return true;
@@ -370,6 +414,7 @@ public class MinutesPipeline {
         return false;
     }
 
+    /** 合并两个来源文件列表，去重并保持顺序 */
     private List<String> mergeSourceList(List<String> first, List<String> second) {
         List<String> result = new ArrayList<>(mergeSourceList(first));
         if (second != null) {
@@ -382,6 +427,7 @@ public class MinutesPipeline {
         return result;
     }
 
+    /** 单列表去重（过滤空白） */
     private List<String> mergeSourceList(List<String> sources) {
         List<String> result = new ArrayList<>();
         if (sources != null) {
@@ -398,6 +444,7 @@ public class MinutesPipeline {
         return value != null && !value.isBlank();
     }
 
+    /** 优先级归一化：非法值统一按 NORMAL 处理 */
     private String normalizePriority(String priority) {
         if (priority == null) {
             return "NORMAL";
@@ -406,6 +453,7 @@ public class MinutesPipeline {
         return Set.of("HIGH", "NORMAL", "LOW").contains(normalizedPriority) ? normalizedPriority : "NORMAL";
     }
 
+    /** 模型输出兜底：缺失的集合字段初始化为空列表，避免后续遍历 NPE；来源文件去重 */
     private void sanitize(AiMinutesJson json) {
         if (json.getTopics() == null) {
             json.setTopics(new ArrayList<>());
