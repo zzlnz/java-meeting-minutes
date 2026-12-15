@@ -85,7 +85,7 @@ if hits=$(grep -rnE \
   --exclude-dir='scripts' \
   --exclude-dir='reference' \
   --exclude-dir='design-templates' \
-  "$STALE_RE" docs README.md 项目进度说明.md 2>/dev/null); then
+  "$STALE_RE" docs README.md 2>/dev/null); then
   echo "$hits"
   hit_count=$(printf '%s\n' "$hits" | wc -l | tr -d ' ')
   echo "FAIL  发现 $hit_count 处过期表述（见上）"
@@ -103,7 +103,7 @@ PATH_RE='/Users/[^ ]|C:\\Users\\|/home/[^ ]'
 if path_hits=$(grep -rnE \
   --exclude='DOC_SYNC.md' \
   --exclude='check-doc-drift.sh' \
-  "$PATH_RE" docs/ai-context README.md 项目进度说明.md 2>/dev/null); then
+  "$PATH_RE" docs/ai-context README.md docs/项目进度说明.md 2>/dev/null); then
   echo "$path_hits"
   path_count=$(printf '%s\n' "$path_hits" | wc -l | tr -d ' ')
   echo "FAIL  发现 $path_count 处单机绝对路径（上下文文档应改用相对仓库根）"

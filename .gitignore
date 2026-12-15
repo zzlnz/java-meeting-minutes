@@ -59,4 +59,10 @@ artifacts/
 frontend/node_modules/
 frontend/dist/
 frontend/*.log
+frontend/*.tsbuildinfo
+
+# Local API credentials & report render cache
+api/
 key/
+backend/logs/
+scripts/report/_html_cache/
