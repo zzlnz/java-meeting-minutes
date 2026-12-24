@@ -43,6 +43,56 @@
 
 ## 架构与技术栈
 
+```mermaid
+flowchart TB
+    subgraph FE["前端 · React 19 + TypeScript + Vite 8"]
+        UI["工作台（会议 / 纪要 / 待办 / 日历 / 组织 / 消息）"]
+        TOOLS["网页录音条 · 后台任务 Dock · 全局检索"]
+    end
+
+    subgraph APP["后端应用 · Spring Boot 3.3.5 + MyBatis-Plus 3.5.7（单 Jar 部署）"]
+        API["REST API 接入层（19 个 Web 组件 · Session 鉴权）"]
+
+        subgraph BIZ["核心业务层（关闭 AI 仍可独立运行）"]
+            CORE["会议 / 文件 / 组织 / 站内信 / 审计 / 检索"]
+            GATE["人工确认闸门：纪要发布 · 待办派发 · DOCX / PDF 导出"]
+        end
+
+        subgraph AI["AI 编排层（仅产草稿，不直接发布）"]
+            RUNNER["AiTaskRunner 任务状态机（单文件 / 批量归并）"]
+            PIPE["MinutesPipeline（转写纠错 · 摘要抽取 · 日期 / 责任人解析）"]
+        end
+    end
+
+    subgraph MODELS["本地优先 / 云端可选模型引擎"]
+        ASR["ASR：mlx-whisper（macOS）/ faster-whisper（CPU）/ 腾讯云闪速 ASR"]
+        LLM["LLM：Ollama qwen3.5:9b（本地）/ OpenAI 兼容云端接口"]
+    end
+
+    subgraph DATA["持久化与文件存储"]
+        DB[("MySQL 8.4（13 张核心表）")]
+        FS[("本地录音与附件 backend/uploads/")]
+    end
+
+    FE -->|"HTTP / JSON & Range 音频流"| API
+    API --> CORE
+    API --> GATE
+    API -->|"提交异步 AI 任务"| RUNNER
+
+    RUNNER -->|"音频转写"| ASR
+    RUNNER --> PIPE
+    PIPE -->|"结构化抽取"| LLM
+    PIPE -.->|"写入 DRAFT 草稿"| GATE
+
+    CORE --> DB
+    GATE --> DB
+    RUNNER --> DB
+    CORE --> FS
+    RUNNER -->|"读取音频"| FS
+```
+
+> 更细粒度的分层类图、AI 流水线时序图、状态机与数据模型 ER 图见 [docs/architecture.md](docs/architecture.md)。
+
 | 层 | 选型 |
 |---|---|
 | **后端** | Java 17、Spring Boot 3.3.5、MyBatis-Plus 3.5.7、MySQL 8.4（Maven 单模块，141 个主源码 Java 文件） |

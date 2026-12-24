@@ -41,7 +41,57 @@ See [docs/architecture.md](docs/architecture.md) and [docs/todo-workflow.md](doc
 
 ---
 
-## Tech Stack
+## Architecture & Tech Stack
+
+```mermaid
+flowchart TB
+    subgraph FE["Frontend · React 19 + TypeScript + Vite 8"]
+        UI["Workspace (Meetings / Minutes / Todos / Calendar / Org / Inbox)"]
+        TOOLS["In-Browser Recorder · Background Task Dock · Global Search"]
+    end
+
+    subgraph APP["Backend App · Spring Boot 3.3.5 + MyBatis-Plus 3.5.7 (Single JAR)"]
+        API["REST API Layer (19 Web Components · Session Auth)"]
+
+        subgraph BIZ["Core Business Layer (Works Independently Without AI)"]
+            CORE["Meetings / Files / Org / Notifications / Audit / Search"]
+            GATE["Human Confirmation Gate: Publish Minutes · Dispatch Todos · DOCX / PDF Export"]
+        end
+
+        subgraph AI["AI Orchestration Layer (Draft-Only)"]
+            RUNNER["AiTaskRunner State Machine (Single File / Batch Merge)"]
+            PIPE["MinutesPipeline (Correction · Summarization · Date & Assignee Resolution)"]
+        end
+    end
+
+    subgraph MODELS["Local-First / Cloud-Optional AI Engines"]
+        ASR["ASR: mlx-whisper (macOS) / faster-whisper (CPU) / Tencent Flash ASR"]
+        LLM["LLM: Ollama qwen3.5:9b (Local) / OpenAI-Compatible Cloud API"]
+    end
+
+    subgraph DATA["Persistence & File Storage"]
+        DB[("MySQL 8.4 (13 Core Tables)")]
+        FS[("Local Audio & Attachments backend/uploads/")]
+    end
+
+    FE -->|"HTTP / JSON & Range Audio Stream"| API
+    API --> CORE
+    API --> GATE
+    API -->|"Submit Async AI Task"| RUNNER
+
+    RUNNER -->|"Transcribe Audio"| ASR
+    RUNNER --> PIPE
+    PIPE -->|"Structured Extraction"| LLM
+    PIPE -.->|"Save as DRAFT"| GATE
+
+    CORE --> DB
+    GATE --> DB
+    RUNNER --> DB
+    CORE --> FS
+    RUNNER -->|"Read Audio"| FS
+```
+
+> For detailed class-level layers, sequence diagrams, state machines, and the ER diagram, see [docs/architecture.md](docs/architecture.md).
 
 | Layer | Choice |
 |---|---|
