@@ -68,7 +68,7 @@ ALL_CASES: list[SampleCase] = [
     SampleCase(
         case_id="text1",
         label="纯文本笔记1（社群运营）",
-        rel_path="会议笔记1.md",
+        rel_path="test-audio/会议笔记1.md",
         category="TEXT",
         lang="zh",
         lang_label="普通话",
@@ -84,7 +84,7 @@ ALL_CASES: list[SampleCase] = [
     SampleCase(
         case_id="text2",
         label="纯文本笔记2（办公流程）",
-        rel_path="会议笔记2.md",
+        rel_path="test-audio/会议笔记2.md",
         category="TEXT",
         lang="zh",
         lang_label="普通话",
