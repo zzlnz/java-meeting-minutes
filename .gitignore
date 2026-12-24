@@ -1,68 +1,128 @@
-# macOS
-.DS_Store
+# ==============================================================================
+# Local archive (old drafts, coursework, media & internal notes; NEVER publish)
+# ==============================================================================
+_archive_local/
 
-# Java / Maven build output
-backend/target/
-*.class
-*.jar
+# ==============================================================================
+# Secrets, keys, credentials & local configs
+# ==============================================================================
+.env
+.env.*
+!.env.example
 
-# Runtime uploads (may contain meeting recordings; never commit)
-backend/uploads/
-uploads/
-# test-audio/ 是多语种评测样本与黄金标准，已纳入版本管理
-会议音频4_10分钟轻量测试.mp3
-
-# Local secrets / local config (tracked examples only)
 backend/application-local.yml
 backend/src/main/resources/application-local.yml
 *.local.yml
+*.local.yaml
 db/*.local.sql
 start.local.sh
-.env
-.env.*
+api/
+key/
 
-# IDE / editor
-.idea/
-*.iml
-.vscode/
+*.pem
+*.key
+*.p12
+*.jks
+*.pfx
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+*service-account*.json
+*credentials*.json
 
-# Logs / temp / runtime pid files
+# ==============================================================================
+# Runtime uploads, local DB, logs & PID files
+# ==============================================================================
+backend/uploads/
+uploads/
+*.sqlite
+*.sqlite3
+*.db
 *.log
 logs/
+backend/logs/
 .run/
 backend/nohup.out
+frontend/*.log
 asr_test.txt
 demo.txt
 meeting.txt
+
+# ==============================================================================
+# Large binaries: model weights, audio/video & archives
+# ==============================================================================
+*.safetensors
+*.gguf
+*.bin
+*.pt
+*.pth
+*.onnx
+*.npz
+*.wav
+*.mp3
+*.m4a
+*.aac
+*.amr
+*.flac
+*.ogg
+*.webm
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.rar
+*.docx
+*.doc
+*.pdf
+
+# ==============================================================================
+# Java / Maven build artifacts
+# ==============================================================================
+backend/target/
+target/
+*.class
+*.jar
+*.war
+*.ear
+
+# ==============================================================================
+# Node / Frontend build & cache
+# ==============================================================================
+frontend/node_modules/
+node_modules/
+frontend/dist/
+dist/
+*.tsbuildinfo
+.vite/
+
+# ==============================================================================
+# Python cache & virtual environments
+# ==============================================================================
 __pycache__/
-*.pyc
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
 
-# 测试证据日志需要随报告提交（其余日志仍忽略）
-!docs/testing/evidence/*.log
-
-# Local agent workspace (not part of the project)
+# ==============================================================================
+# OS, IDE & local tool leftovers
+# ==============================================================================
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
 .trae/
-
-# 生成类产物（PPT 工程与导出中间件，体积大，不纳入版本管理）
-artifacts/
-会议智记-答辩PPT*/
-会议智记-飞书PPT*/
-
-# 本地 Agent 分享/缓存产物
 .trae-html-share-packages/
 .workbuddy-ai/
-
-# 项目自身归档备份（约 132MB，内容可由源码与 Git 历史重建）
-/javaee期末大作业.zip
-
-# Frontend workspace & build artifacts
-frontend/node_modules/
-frontend/dist/
-frontend/*.log
-frontend/*.tsbuildinfo
-
-# Local API credentials & report render cache
-api/
-key/
-backend/logs/
+artifacts/
 scripts/report/_html_cache/
